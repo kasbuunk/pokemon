@@ -40,6 +40,10 @@ pub enum AppError {
     #[error("could not save in the browser: {0}")]
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     WasmSave(String),
+    /// The browser could not read a dropped file.
+    #[cfg(target_arch = "wasm32")]
+    #[error("could not read the dropped file: {0}")]
+    WasmRead(String),
     /// No file-dialog backend exists (Linux without zenity or an XDG
     /// desktop portal): the dialog would silently do nothing.
     #[error(

@@ -100,7 +100,7 @@ pub fn species_combo(
     current_internal: u8,
 ) -> Option<u8> {
     let mut picked = None;
-    egui::ComboBox::from_id_salt(ui.id().with(id_salt))
+    egui::ComboBox::from_id_salt(ui.scope_id().with(id_salt))
         .selected_text(species_label(current_internal))
         .width(170.0)
         .show_ui(ui, |ui| {
@@ -124,7 +124,7 @@ pub fn search_combo(
     selected_text: &str,
     options: &[(u16, String)],
 ) -> Option<u16> {
-    let combo_id = ui.id().with(id_salt);
+    let combo_id = ui.scope_id().with(id_salt);
     let filter_id = combo_id.with("filter");
     let open_id = combo_id.with("was_open");
     // Whether the popup was already open last frame: on the first open
@@ -351,7 +351,7 @@ mod tests {
             (egui::FontFamily::Proportional, PROPORTIONAL),
             (egui::FontFamily::Monospace, MONOSPACE),
         ] {
-            let coverage = fonts.fonts.font(&family).characters().clone();
+            let coverage = fonts.with_pixels_per_point(1.0).characters(&family).clone();
             for c in symbols.chars() {
                 assert!(
                     coverage.contains_key(&c),

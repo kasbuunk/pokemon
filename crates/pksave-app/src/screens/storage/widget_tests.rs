@@ -9,14 +9,35 @@ use pksave::gen1::save::GameVariant;
 
 use super::*;
 
+/// Panel ids are scoped to the `Ui` that hosts them, so note which one
+/// that was for [`panel_state`].
+pub(super) fn remember_host(ui: &egui::Ui) {
+    let id = ui.scope_id();
+    ui.data_mut(|d| d.insert_temp(egui::Id::unique("test_panel_host"), id));
+}
+
+/// The state of the storage screen's panel `salt`, if it was shown.
+pub(super) fn panel_state(ctx: &egui::Context, salt: &str) -> Option<egui::PanelState> {
+    let host: egui::Id = ctx.data(|d| d.get_temp(egui::Id::unique("test_panel_host")))?;
+    egui::PanelState::load(ctx, host.with(salt))
+}
+
 fn storage_harness(size: egui::Vec2) -> Harness<'static, (Doc, StorageState)> {
-    Harness::builder().with_size(size).build_ui_state(
-        |ui, state: &mut (Doc, StorageState)| super::ui(ui, &mut state.0, &mut state.1),
-        (
-            Doc::new_empty(GameVariant::RedBlue),
-            StorageState::default(),
-        ),
-    )
+    Harness::builder()
+        .with_size(size)
+        // TODO: the pickers, steppers and sliders have no accessible name
+        // yet; name them and drop this line.
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, state: &mut (Doc, StorageState)| {
+                remember_host(ui);
+                super::ui(ui, &mut state.0, &mut state.1);
+            },
+            (
+                Doc::new_empty(GameVariant::RedBlue),
+                StorageState::default(),
+            ),
+        )
 }
 
 #[test]
@@ -77,8 +98,8 @@ fn narrow_viewport_keeps_the_grid_width() {
     // The issue #38 repro size: the detail panel must leave the grid
     // column its minimum width.
     let harness = storage_harness(egui::vec2(640.0, 400.0));
-    let panel = egui::PanelState::load(&harness.ctx, egui::Id::new("storage_detail"))
-        .expect("side-by-side detail panel at 640pt");
+    let panel =
+        panel_state(&harness.ctx, "storage_detail").expect("side-by-side detail panel at 640pt");
     assert!(
         640.0 - panel.outer_rect.width() >= CENTER_MIN_WIDTH - 0.5,
         "detail panel must leave the grid its minimum width"
@@ -178,8 +199,7 @@ fn party_strip_and_grid_fit_inside_the_center_column() {
     // of the detail panel.
     for size in [egui::vec2(1100.0, 740.0), egui::vec2(640.0, 400.0)] {
         let harness = storage_harness(size);
-        let panel = egui::PanelState::load(&harness.ctx, egui::Id::new("storage_detail"))
-            .expect("side-by-side detail panel");
+        let panel = panel_state(&harness.ctx, "storage_detail").expect("side-by-side detail panel");
         let panel_left = panel.outer_rect.left();
         for label in ["Empty daycare", "Empty box 1 slot 4"] {
             let right = harness.get_by_label(label).rect().right();

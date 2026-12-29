@@ -6,9 +6,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-eframe = "0.35.0"
-egui = "0.35.0"
-egui_extras = "0.35.0"
+eframe = "0.38.1"
+# The UI's symbols (★ ⚠ 📂 …) come from the bundled emoji fonts, so they
+# look the same everywhere instead of depending on the system's fonts.
+egui = { version = "0.38.1", features = ["monochrome_emoji_fonts"] }
+egui_extras = "0.38.1"
 log = "0.4.33"
 pksave = { path = "../pksave" }
 rfd = "0.18.0"
@@ -73,4 +75,4 @@ web-sys = { version = "0.3.103", features = [
 ] }
 
 [dev-dependencies]
-egui_kittest = { version = "0.35", features = ["eframe"] }
+egui_kittest = { version = "0.38", features = ["eframe"] }

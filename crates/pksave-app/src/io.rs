@@ -25,6 +25,13 @@ pub enum IoEvent {
         /// Where it came from; `None` on wasm.
         path: Option<PathBuf>,
     },
+    /// A file dropped onto the page was read (the browser only does so
+    /// asynchronously; native reads it in place).
+    #[cfg(target_arch = "wasm32")]
+    Dropped {
+        file_name: String,
+        result: Result<Vec<u8>, String>,
+    },
     /// The bytes were written (native) or a download was triggered (wasm).
     Saved {
         /// `true` for "Save" (the edited buffer becomes the new baseline),
@@ -141,6 +148,26 @@ pub fn spawn_open(tx: Sender<IoEvent>, ctx: egui::Context) {
                 }
             }
             None => IoEvent::Cancelled,
+        };
+        let _ = tx.send(event);
+        ctx.request_repaint();
+    });
+}
+
+/// Display name of a dropped file.
+pub fn dropped_file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "dropped.sav".to_owned())
+}
+
+/// Read a file dropped onto the page.
+#[cfg(target_arch = "wasm32")]
+pub fn spawn_read_dropped(tx: Sender<IoEvent>, ctx: egui::Context, file: egui::DroppedFileHandle) {
+    spawn(move || async move {
+        let event = IoEvent::Dropped {
+            file_name: dropped_file_name(file.path()),
+            result: file.bytes_async().await,
         };
         let _ = tx.send(event);
         ctx.request_repaint();

@@ -152,7 +152,7 @@ impl StatusKind {
 /// Picker over the valid Gen 1 type ids. Returns the new id, if changed.
 fn type_combo(ui: &mut egui::Ui, id_salt: impl egui::AsIdSalt, current: u8) -> Option<u8> {
     let mut picked = None;
-    egui::ComboBox::from_id_salt(ui.id().with(id_salt))
+    egui::ComboBox::from_id_salt(ui.scope_id().with(id_salt))
         .selected_text(widgets::type_label(current))
         .width(90.0)
         .show_ui(ui, |ui| {
@@ -203,7 +203,7 @@ pub fn common_editor(
         ui.label("Status:");
         let kind = StatusKind::of(snap.status);
         let mut new_kind = kind;
-        egui::ComboBox::from_id_salt(ui.id().with((id_salt, "status")))
+        egui::ComboBox::from_id_salt(ui.scope_id().with((id_salt, "status")))
             .selected_text(kind.label())
             .show_ui(ui, |ui| {
                 for k in StatusKind::ALL {
@@ -269,7 +269,7 @@ pub fn common_editor(
     {
         let mut dvs = snap.dvs;
         let mut changed = false;
-        egui::Grid::new(ui.id().with((id_salt, "dvs")))
+        egui::Grid::new(ui.scope_id().with((id_salt, "dvs")))
             .num_columns(4)
             .show(ui, |ui| {
                 for (label, dv) in [
