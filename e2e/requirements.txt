@@ -1,4 +1,4 @@
-pyboy==2.7.0
+pyboy==2.9.1
 # Optional pyboy dependency that enables pyboy.screen.image (failure screenshots).
-pillow==12.3.0
-pytest==9.1.1
+pillow==13.0.0
+pytest==9.2.0
