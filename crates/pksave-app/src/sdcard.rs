@@ -424,7 +424,16 @@ fn list_roots() -> Vec<PathBuf> {
 /// Candidate mount roots on Linux/Windows: removable disks per `sysinfo`.
 #[cfg(not(target_os = "macos"))]
 fn list_roots() -> Vec<PathBuf> {
-    sysinfo::Disks::new_with_refreshed_list()
+    // Discovery is a convenience: a platform that cannot list its disks
+    // simply offers no cards. Polled, so only a debug-level note.
+    let disks = match sysinfo::Disks::new_with_refreshed_list() {
+        Ok(disks) => disks,
+        Err(err) => {
+            log::debug!("listing disks failed: {err}");
+            return Vec::new();
+        }
+    };
+    disks
         .iter()
         .filter(|d| d.is_removable())
         .map(|d| d.mount_point().to_path_buf())
