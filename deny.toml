@@ -26,12 +26,12 @@ allow = [
 
 [advisories]
 ignore = [
-    # quick-xml issues reachable only through wayland-scanner, which runs
-    # quick-xml at build time to generate Rust code from the (vendored)
-    # Wayland protocol XML on Linux. No attacker-controlled XML is ever
-    # parsed at runtime.
-    "RUSTSEC-2026-0194",
-    "RUSTSEC-2026-0195",
+    # Merged into zbus 6.0 and no longer maintained on their own. They come
+    # in through the Linux desktop stack (accessibility, file dialogs),
+    # which still uses zbus 5; no upgrade is available until that moves.
+    "RUSTSEC-2026-0370", # zvariant
+    "RUSTSEC-2026-0371", # zbus_names
+    "RUSTSEC-2026-0372", # zvariant_derive
     # ttf-parser is unmaintained; it is pulled in via sctk-adwaita (Linux
     # client-side window decorations) and only parses locally installed
     # system fonts, never user-supplied save files.
