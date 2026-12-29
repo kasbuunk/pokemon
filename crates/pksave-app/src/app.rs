@@ -540,8 +540,31 @@ impl App {
 
     fn poll_io(&mut self, ctx: &egui::Context, now: f64) {
         while let Ok(event) = self.io_rx.try_recv() {
-            self.dialog_open = false;
+            // A drop is not a dialog: one may still be open.
+            #[cfg(target_arch = "wasm32")]
+            let from_dialog = !matches!(event, IoEvent::Dropped { .. });
+            #[cfg(not(target_arch = "wasm32"))]
+            let from_dialog = true;
+            if from_dialog {
+                self.dialog_open = false;
+            }
             match event {
+                // A modal may have opened while the browser was reading;
+                // like a drop onto an open modal, the file is ignored.
+                #[cfg(target_arch = "wasm32")]
+                IoEvent::Dropped { .. } if self.any_modal_open() => {}
+                #[cfg(target_arch = "wasm32")]
+                IoEvent::Dropped { file_name, result } => match result {
+                    Ok(bytes) => self.request(
+                        ctx,
+                        PendingAction::LoadDropped {
+                            bytes,
+                            file_name,
+                            path: None,
+                        },
+                    ),
+                    Err(message) => self.error = Some(AppError::WasmRead(message)),
+                },
                 IoEvent::Opened {
                     file_name,
                     bytes,
@@ -825,37 +848,28 @@ impl App {
         let Some(file) = dropped.into_iter().next() else {
             return;
         };
-        if let Some(bytes) = file.bytes {
-            let name = if file.name.is_empty() {
-                "dropped.sav".to_owned()
-            } else {
-                file.name.clone()
-            };
-            self.request(
-                ctx,
-                PendingAction::LoadDropped {
-                    bytes: bytes.to_vec(),
-                    file_name: name,
-                    path: None,
-                },
-            );
-        } else if let Some(path) = file.path {
-            match std::fs::read(&path) {
-                Ok(bytes) => {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "dropped.sav".to_owned());
-                    self.request(
-                        ctx,
-                        PendingAction::LoadDropped {
-                            bytes,
-                            file_name: name,
-                            path: Some(path),
-                        },
-                    );
+        // Browsers only read files asynchronously: the bytes come back
+        // through `poll_io` as an `IoEvent::Dropped`.
+        #[cfg(target_arch = "wasm32")]
+        io::spawn_read_dropped(self.io_tx.clone(), ctx.clone(), file);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = file.path().to_path_buf();
+            match file.bytes() {
+                Ok(bytes) => self.request(
+                    ctx,
+                    PendingAction::LoadDropped {
+                        bytes,
+                        file_name: io::dropped_file_name(&path),
+                        path: Some(path),
+                    },
+                ),
+                Err(message) => {
+                    self.error = Some(AppError::Read {
+                        path,
+                        source: std::io::Error::other(message),
+                    });
                 }
-                Err(source) => self.error = Some(AppError::Read { path, source }),
             }
         }
     }
@@ -1475,7 +1489,7 @@ impl App {
         let Some(state_path) = self.sd.shadow_warning.clone() else {
             return;
         };
-        egui::Modal::new(egui::Id::new("shadow_state_modal")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("shadow_state_modal")).show(ctx, |ui| {
             ui.heading("⚠ A save state will override your edits");
             ui.add_space(4.0);
             ui.label(
@@ -1515,7 +1529,7 @@ impl App {
         if let Some(pending) = &self.pending {
             let heading = pending.confirm_heading();
             let mut decided: Option<bool> = None;
-            egui::Modal::new(egui::Id::new("confirm_discard")).show(ctx, |ui| {
+            egui::Modal::new(egui::Id::unique("confirm_discard")).show(ctx, |ui| {
                 ui.heading(heading);
                 ui.label("Unsaved changes will be lost.");
                 ui.add_space(8.0);
@@ -1535,7 +1549,7 @@ impl App {
 
         if let Some(id) = self.history.pending_delete {
             let mut decided: Option<bool> = None;
-            egui::Modal::new(egui::Id::new("confirm_delete_version")).show(ctx, |ui| {
+            egui::Modal::new(egui::Id::unique("confirm_delete_version")).show(ctx, |ui| {
                 ui.heading(format!("Delete version {id}?"));
                 ui.label("The snapshot is removed from the history. This cannot be undone.");
                 ui.add_space(8.0);
@@ -1560,7 +1574,7 @@ impl App {
 
         if let Some(message) = self.error.as_ref().map(|e| e.to_string()) {
             let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-            egui::Modal::new(egui::Id::new("error_modal")).show(ctx, |ui| {
+            egui::Modal::new(egui::Id::unique("error_modal")).show(ctx, |ui| {
                 ui.heading("Error");
                 ui.label(&message);
                 ui.add_space(8.0);
@@ -2605,14 +2619,21 @@ mod tests {
             app.doc = Some(doc);
         }
 
-        let payload: std::sync::Arc<[u8]> =
-            SaveFile::new_empty(GameVariant::RedBlue).to_bytes().into();
+        #[derive(Debug)]
+        struct TestFile(Vec<u8>);
+        impl egui::DroppedFile for TestFile {
+            fn path(&self) -> &std::path::Path {
+                std::path::Path::new("dropped.sav")
+            }
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                Ok(self.0.clone())
+            }
+        }
+        let payload: egui::DroppedFileHandle = std::sync::Arc::new(TestFile(
+            SaveFile::new_empty(GameVariant::RedBlue).to_bytes(),
+        ));
         let drop_file = |harness: &mut egui_kittest::Harness<'_, App>| {
-            harness.input_mut().dropped_files.push(egui::DroppedFile {
-                name: "dropped.sav".to_owned(),
-                bytes: Some(payload.clone()),
-                ..Default::default()
-            });
+            harness.input_mut().dropped_files.push(payload.clone());
             harness.run_steps(2);
         };
 

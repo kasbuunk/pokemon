@@ -574,13 +574,15 @@ mod layout_tests {
         };
         let mut avail = 0.0;
         for _ in 0..3 {
-            let _ = ctx.run_ui(input.clone(), |ui| {
+            let mut output = ctx.run_ui(input.clone(), |ui| {
                 avail = ui.available_width();
+                super::widget_tests::remember_host(ui);
                 super::ui(ui, &mut doc, &mut state);
             });
+            output.textures_delta.clear(); // nothing is painted
         }
         let panel_size =
-            |id: &str| egui::PanelState::load(&ctx, egui::Id::new(id)).map(|s| s.outer_rect.size());
+            |id: &str| super::widget_tests::panel_state(&ctx, id).map(|s| s.outer_rect.size());
         Layout {
             avail,
             side_panel_w: panel_size("storage_detail").map(|s| s.x),

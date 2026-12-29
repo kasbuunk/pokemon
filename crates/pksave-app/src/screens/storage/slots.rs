@@ -190,7 +190,7 @@ pub fn slot_cell(
     selected: &mut Option<SlotId>,
     queued: &mut Vec<Action>,
 ) {
-    let id = ui.id().with((
+    let id = ui.scope_id().with((
         "mon_slot",
         match slot {
             SlotId::Party(i) => (0usize, 0usize, i),
@@ -223,7 +223,7 @@ pub fn slot_cell(
         Some(info) => format!("{}, {place}", info.nickname),
         None => format!("Empty {place}"),
     };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
 
     if let Some(info) = &info {
         response.dnd_set_drag_payload(MonDragPayload(slot));
