@@ -33,8 +33,8 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Install x86_64 target + cargo-bundle
         run: |
@@ -67,7 +67,7 @@ jobs:
           ditto -c -k --keepParent "Pokémon SRM Editor.app" \
             "$GITHUB_WORKSPACE/Pokemon-SRM-Editor-macos-universal.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: Pokemon-SRM-Editor-macos-universal.zip
@@ -75,8 +75,8 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
         run: cargo build --release -p pksave-app
       - name: Package
@@ -85,7 +85,7 @@ jobs:
           cp target/release/pksave-app "pkg/pokemon-srm-editor"
           cp LICENSE README.md pkg/
           tar czf Pokemon-SRM-Editor-linux-x86_64.tar.gz -C pkg .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: Pokemon-SRM-Editor-linux-x86_64.tar.gz
@@ -93,8 +93,8 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
         run: cargo build --release -p pksave-app
       - name: Package
@@ -104,7 +104,7 @@ jobs:
           cp target/release/pksave-app.exe "pkg/Pokemon-SRM-Editor.exe"
           cp LICENSE README.md pkg/
           cd pkg && 7z a ../Pokemon-SRM-Editor-windows-x86_64.zip .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: Pokemon-SRM-Editor-windows-x86_64.zip
@@ -113,7 +113,7 @@ jobs:
     needs: [macos, linux, windows]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
 
@@ -167,7 +167,7 @@ jobs:
     if: github.ref_type == 'tag' || inputs.tag != ''
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: macos
 

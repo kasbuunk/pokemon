@@ -12,14 +12,14 @@ jobs:
   fmt:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cargo fmt --all --check
 
   clippy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p pksave --target wasm32-unknown-unknown -- -D warnings
@@ -30,33 +30,33 @@ jobs:
       # More proptest iterations on main; keep PR feedback fast.
       PROPTEST_CASES: ${{ github.ref == 'refs/heads/main' && '1024' || '256' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace
 
   cargo-deny:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
-      - run: cargo install --locked cargo-deny --version 0.20.2
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo install --locked cargo-deny --version 0.22.3
       - run: cargo deny check
 
   wasm-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo build --release -p pksave-app --target wasm32-unknown-unknown
 
   mac-build:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release -p pksave-app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pksave-app-macos
           path: target/release/pksave-app
@@ -69,8 +69,8 @@ jobs:
   verify-against-pokered:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Read pins
         id: pins
@@ -99,7 +99,7 @@ jobs:
 
       - name: Cache pokered ROM build
         id: rom-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/rom
           key: pokered-${{ steps.pins.outputs.pokered_sha }}-rgbds-${{ steps.pins.outputs.rgbds }}
@@ -138,7 +138,7 @@ jobs:
       - name: Build e2e fixtures with the core crate
         run: cargo run -p xtask -- make-e2e-fixtures --out e2e/fixtures
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -154,7 +154,7 @@ jobs:
 
       - name: Upload failure artifacts (screenshots)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-artifacts
           path: e2e/artifacts/
