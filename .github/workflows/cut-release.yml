@@ -20,7 +20,7 @@ jobs:
     outputs:
       tag: ${{ steps.read.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Read .release-version
         id: read
         run: |

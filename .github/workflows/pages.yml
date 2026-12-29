@@ -15,20 +15,20 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust (wasm32 target)
         run: rustup target add wasm32-unknown-unknown
 
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Install cargo-binstall
-        uses: cargo-bins/cargo-binstall@ead08b90bd7b2e6d81963fb9cf0b7239f66d5db4 # v1.21.0
+        uses: cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
 
       # --force: rust-cache can restore .crates.toml claiming trunk is
       # installed while ~/.cargo/bin lacks the binary.
       - name: Install trunk
-        run: cargo binstall --no-confirm --force trunk@0.21.14
+        run: cargo binstall --no-confirm --force trunk@0.22.3
 
       - name: Build web app
         working-directory: crates/pksave-app
@@ -45,7 +45,7 @@ jobs:
           done
 
       - name: Upload pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: crates/pksave-app/dist
 
@@ -64,7 +64,7 @@ jobs:
       # in the repo settings this step fails — with the instruction below.
       - name: Configure GitHub Pages
         id: configure
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
         with:
           enablement: true
 
@@ -77,4 +77,4 @@ jobs:
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
