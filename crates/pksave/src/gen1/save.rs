@@ -17,12 +17,12 @@
 //!
 //! [`to_bytes`]: SaveFile::to_bytes
 
-use core::ops::Range;
-
-use thiserror::Error;
-
+use super::pokemon::PartyMon as _;
 use super::{checksum, engine_state, offsets, text, validate};
-use crate::{Diagnostic, SaveGame};
+use crate::save_game::{SaveGame, SaveSummary};
+use crate::Diagnostic;
+
+pub use crate::save_game::{changed_ranges, LoadError, RawOffsetError};
 
 /// Which Gen 1 cartridge a save targets. The layout is identical
 /// (see `docs/FORMAT.md` § Red/Blue vs Yellow); the variant only changes
@@ -34,30 +34,6 @@ pub enum GameVariant {
     RedBlue,
     /// Pokémon Yellow.
     Yellow,
-}
-
-/// Failure to load a save image. The only fatal condition is a buffer too
-/// short to be a 32 KiB SRAM dump.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum LoadError {
-    /// The buffer is shorter than one 32 KiB SRAM image.
-    #[error("save file is {len} bytes; a Gen 1 save is at least 0x8000 (32768) bytes")]
-    TooShort {
-        /// Actual length of the rejected buffer.
-        len: usize,
-    },
-}
-
-/// A raw write ([`SaveFile::set_byte`] / [`SaveFile::set_bytes`]) that
-/// reaches past the end of the buffer. The check is all-or-nothing: on
-/// error the buffer is untouched.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("offset {offset:#06X} out of range for a {len}-byte save")]
-pub struct RawOffsetError {
-    /// First offset of the write that falls outside the buffer.
-    pub offset: usize,
-    /// Length of the buffer the write was attempted on.
-    pub len: usize,
 }
 
 /// A loaded Gen 1 save file. All input bytes are retained verbatim.
@@ -345,45 +321,65 @@ impl SaveGame for SaveFile {
         SaveFile::game_label(self)
     }
 
-    fn diagnostics(&self) -> Vec<Diagnostic> {
-        SaveFile::diagnostics(self)
+    fn as_bytes(&self) -> &[u8] {
+        SaveFile::as_bytes(self)
     }
 
     fn to_bytes(&self) -> Vec<u8> {
         SaveFile::to_bytes(self)
     }
-}
 
-/// Maximal ranges where `original` and `current` differ (for UI dirty
-/// highlighting). If the lengths differ, the trailing
-/// `min(len)..max(len)` region counts as changed (merged with a
-/// preceding range when adjacent).
-pub fn changed_ranges(original: &[u8], current: &[u8]) -> Vec<Range<usize>> {
-    let common = original.len().min(current.len());
-    let mut ranges: Vec<Range<usize>> = Vec::new();
-    let mut run_start: Option<usize> = None;
-    for (i, (&a, &b)) in original.iter().zip(current).enumerate() {
-        if a != b {
-            run_start.get_or_insert(i);
-        } else if let Some(start) = run_start.take() {
-            ranges.push(start..i);
+    fn set_bytes(&mut self, offset: usize, values: &[u8]) -> Result<(), RawOffsetError> {
+        SaveFile::set_bytes(self, offset, values)
+    }
+
+    fn fix_checksums(&mut self) {
+        SaveFile::fix_checksums(self);
+    }
+
+    fn diagnostics(&self) -> Vec<Diagnostic> {
+        SaveFile::diagnostics(self)
+    }
+
+    fn diagnostics_as_saved(&self) -> Vec<Diagnostic> {
+        SaveFile {
+            raw: self.to_bytes(),
+            edited: self.edited,
+            pinned: self.pinned,
+        }
+        .diagnostics()
+    }
+
+    fn main_checksum_error(&self) -> Option<String> {
+        checksum::verify(&self.raw)
+            .into_iter()
+            .find(|m| m.region == checksum::Region::Main)
+            .map(|m| {
+                format!(
+                    "main checksum invalid (stored 0x{:02X}, computed 0x{:02X}) \
+                     — not a valid Gen 1 save",
+                    m.stored, m.computed
+                )
+            })
+    }
+
+    fn summary(&self) -> SaveSummary {
+        let time = self.play_time();
+        let party = self.party();
+        SaveSummary {
+            player_name: self.player_name(),
+            badges: self.badges().count_ones(),
+            hours: u16::from(time.hours),
+            minutes: time.minutes,
+            party_levels: (0..party.len()).map(|i| party.mon(i).level()).collect(),
         }
     }
-    if let Some(start) = run_start {
-        ranges.push(start..common);
-    }
-    let longest = original.len().max(current.len());
-    if longest > common {
-        match ranges.last_mut() {
-            Some(last) if last.end == common => last.end = longest,
-            _ => ranges.push(common..longest),
-        }
-    }
-    ranges
 }
 
 #[cfg(test)]
 mod tests {
+    use core::ops::Range;
+
     use super::*;
     use crate::gen1::checksum;
     use crate::gen1::offsets;

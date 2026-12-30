@@ -13,7 +13,6 @@ pub mod daycare;
 pub mod detect;
 mod engine_state;
 pub mod events;
-pub mod flags;
 pub mod hof;
 pub mod items;
 pub mod map;
@@ -26,3 +25,5 @@ pub mod stats;
 pub mod text;
 pub mod trainer;
 pub mod validate;
+
+pub use crate::flags;

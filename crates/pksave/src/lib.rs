@@ -1,8 +1,9 @@
 //! Fault-tolerant Pokémon save file editing.
 //!
 //! Currently supports Generation 1 (Red/Blue/Yellow) battery saves
-//! (`.srm`/`.sav`, raw 32 KiB SRAM dumps) via [`gen1`]. The crate performs no
-//! I/O, contains no unsafe code, and compiles unchanged to
+//! (`.srm`/`.sav`, raw 32 KiB SRAM dumps) via [`gen1`]. [`AnySave`] opens a
+//! file of any supported generation and [`SaveGame`] is what they have in
+//! common; field editing is per generation. The crate performs no I/O, contains no unsafe code, and compiles unchanged to
 //! `wasm32-unknown-unknown`.
 //!
 //! The anti-corruption model: the entire input buffer is held verbatim and
@@ -16,7 +17,13 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod any;
+pub mod flags;
 pub mod gen1;
+mod save_game;
+
+pub use any::{AnySave, Game};
+pub use save_game::{changed_ranges, LoadError, RawOffsetError, SaveGame, SaveSummary};
 
 #[doc(hidden)]
 pub mod fuzz_support;
@@ -45,16 +52,4 @@ pub struct Diagnostic {
     pub message: String,
     /// Byte range in the file this concerns, if applicable.
     pub span: Option<core::ops::Range<usize>>,
-}
-
-/// Minimal game-agnostic boundary so future generations can slot in
-/// alongside [`gen1`].
-pub trait SaveGame {
-    /// Human-readable label, e.g. "Pokémon Red/Blue".
-    fn game_label(&self) -> &str;
-    /// Current diagnostics for the buffer.
-    fn diagnostics(&self) -> Vec<Diagnostic>;
-    /// Serialize back to bytes (recomputing checksums once anything was
-    /// edited, minus any pinned regions).
-    fn to_bytes(&self) -> Vec<u8>;
 }
