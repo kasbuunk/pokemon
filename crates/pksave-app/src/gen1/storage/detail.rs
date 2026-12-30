@@ -16,28 +16,20 @@ use pksave::gen1::stats;
 use pksave::gen1::{offsets, text};
 
 use super::editor::{apply_mon_edits, common_editor, expected_stats, MonSnapshot};
-use super::slots::SlotId;
 use crate::gen1::widgets;
 use crate::gen1::Gen1Doc;
+use crate::storage::slots::SlotId;
 use crate::theme;
 
 /// Render the editor for `slot`. Returns whether anything changed.
-pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, slot: Option<SlotId>) -> bool {
-    let Some(slot) = slot else {
-        ui.weak("Select a Pokémon to edit it.");
-        ui.weak("Drag slots to move; right-click for actions.");
-        return false;
-    };
+pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, slot: SlotId) -> bool {
     let touched = match slot {
         SlotId::Party(i) if i < doc.save.party().len() => party_detail(ui, doc, i),
         SlotId::Box { box_n, index } if index < doc.save.box_(box_n).len() => {
             box_detail(ui, doc, box_n, index)
         }
-        SlotId::Daycare if doc.save.daycare().is_some() => daycare_detail(ui, doc),
-        _ => {
-            ui.weak("Select a Pokémon to edit it.");
-            false
-        }
+        SlotId::Daycare(_) if doc.save.daycare().is_some() => daycare_detail(ui, doc),
+        _ => false,
     };
     legend(ui);
     touched

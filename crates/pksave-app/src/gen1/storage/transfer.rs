@@ -1,218 +1,12 @@
-//! Pure party ⇄ box ⇄ daycare transfer semantics for the storage
-//! screen: [`validate_drop`] classifies a drag between two slots into a
-//! [`DropAction`] (or a user-facing refusal), and [`perform_drop`]
-//! applies it to the save. Kept free of egui so the truth table is
-//! unit-testable.
+//! Applying a move between party, boxes and daycare to a Gen 1 save. The
+//! rules for what may go where are in [`crate::storage::transfer`].
 
 use pksave::gen1::offsets;
 use pksave::gen1::pokemon::{box_to_party, party_to_box, MonView};
 use pksave::gen1::save::SaveFile;
 
-use super::slots::SlotId;
-
-/// Where a dragged mon was released.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DropTarget {
-    /// A specific slot cell (occupied or one of the trailing empties).
-    Slot(SlotId),
-    /// A box tab: append into that box.
-    BoxTab(usize),
-    /// The party strip background / "to party" actions: append.
-    Party,
-}
-
-/// A validated transfer, ready to apply.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DropAction {
-    /// Nothing to do (dropped on itself or an equivalent no-op).
-    NoOp,
-    /// Reorder within the party.
-    PartyReorder(usize, usize),
-    /// Reorder within box `.0`.
-    BoxReorder(usize, usize, usize),
-    /// Positional swap between a party slot and an occupied box slot.
-    SwapPartyBox {
-        party: usize,
-        box_n: usize,
-        box_i: usize,
-    },
-    /// Append party slot `party` into box `box_n` (the game's deposit).
-    Deposit { party: usize, box_n: usize },
-    /// Append box slot into the party (the game's withdrawal).
-    Withdraw { box_n: usize, box_i: usize },
-    /// Move a box mon into another box, verbatim.
-    MoveBoxToBox {
-        from_box: usize,
-        from_i: usize,
-        to_box: usize,
-    },
-    /// Move party slot `.0` into the empty daycare.
-    DepositDaycare(usize),
-    /// Return the daycare mon to the party.
-    TakeDaycare,
-}
-
-/// Why a drop is refused. `message()` is shown to the user.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum DropError {
-    PartyFull,
-    BoxFull(usize),
-    DaycareOccupied,
-    OnlyPartyToDaycare,
-    DaycareToPartyOnly,
-}
-
-impl DropError {
-    pub fn message(&self) -> String {
-        match self {
-            DropError::PartyFull => format!("Party is full ({0}/{0})", offsets::PARTY_CAPACITY),
-            DropError::BoxFull(n) => {
-                format!("Box {} is full ({1}/{1})", n + 1, offsets::MONS_PER_BOX)
-            }
-            DropError::DaycareOccupied => "The daycare is already occupied".to_owned(),
-            DropError::OnlyPartyToDaycare => {
-                "Only a party Pokémon can enter the daycare".to_owned()
-            }
-            DropError::DaycareToPartyOnly => {
-                "The daycare Pokémon can only return to the party".to_owned()
-            }
-        }
-    }
-}
-
-/// Classify dragging `from` onto `to`. Occupied-on-occupied between
-/// party and box swaps in place; anything onto an empty cell, a tab or
-/// an area appends (deposit / withdraw / box move), exactly like the
-/// game's PC plus a PKHeX-style swap.
-pub fn validate_drop(
-    save: &SaveFile,
-    from: SlotId,
-    to: DropTarget,
-) -> Result<DropAction, DropError> {
-    if DropTarget::Slot(from) == to {
-        return Ok(DropAction::NoOp);
-    }
-    let party_len = save.party().len();
-    let party_full = party_len >= offsets::PARTY_CAPACITY;
-    let box_full = |n: usize| save.box_(n).len() >= offsets::MONS_PER_BOX;
-
-    match (from, to) {
-        // ---- from a party slot ----
-        (SlotId::Party(i), DropTarget::Slot(SlotId::Party(j))) => {
-            if i == j || j >= party_len {
-                Ok(DropAction::NoOp) // party is contiguous: no empty targets
-            } else {
-                Ok(DropAction::PartyReorder(i, j))
-            }
-        }
-        (SlotId::Party(i), DropTarget::Slot(SlotId::Box { box_n, index })) => {
-            if index < save.box_(box_n).len() {
-                Ok(DropAction::SwapPartyBox {
-                    party: i,
-                    box_n,
-                    box_i: index,
-                })
-            } else if box_full(box_n) {
-                Err(DropError::BoxFull(box_n))
-            } else {
-                Ok(DropAction::Deposit { party: i, box_n })
-            }
-        }
-        (SlotId::Party(i), DropTarget::BoxTab(box_n)) => {
-            if box_full(box_n) {
-                Err(DropError::BoxFull(box_n))
-            } else {
-                Ok(DropAction::Deposit { party: i, box_n })
-            }
-        }
-        (SlotId::Party(i), DropTarget::Slot(SlotId::Daycare)) => {
-            if save.daycare().is_some() {
-                Err(DropError::DaycareOccupied)
-            } else {
-                Ok(DropAction::DepositDaycare(i))
-            }
-        }
-        (SlotId::Party(_), DropTarget::Party) => Ok(DropAction::NoOp),
-
-        // ---- from a box slot ----
-        (SlotId::Box { box_n, index }, DropTarget::Slot(SlotId::Party(j))) => {
-            if j < party_len {
-                Ok(DropAction::SwapPartyBox {
-                    party: j,
-                    box_n,
-                    box_i: index,
-                })
-            } else if party_full {
-                Err(DropError::PartyFull)
-            } else {
-                Ok(DropAction::Withdraw {
-                    box_n,
-                    box_i: index,
-                })
-            }
-        }
-        (SlotId::Box { box_n, index }, DropTarget::Party) => {
-            if party_full {
-                Err(DropError::PartyFull)
-            } else {
-                Ok(DropAction::Withdraw {
-                    box_n,
-                    box_i: index,
-                })
-            }
-        }
-        (
-            SlotId::Box { box_n, index },
-            DropTarget::Slot(SlotId::Box {
-                box_n: to_box,
-                index: to_i,
-            }),
-        ) => {
-            if box_n == to_box {
-                if to_i < save.box_(box_n).len() && to_i != index {
-                    Ok(DropAction::BoxReorder(box_n, index, to_i))
-                } else {
-                    Ok(DropAction::NoOp)
-                }
-            } else if box_full(to_box) {
-                Err(DropError::BoxFull(to_box))
-            } else {
-                Ok(DropAction::MoveBoxToBox {
-                    from_box: box_n,
-                    from_i: index,
-                    to_box,
-                })
-            }
-        }
-        (SlotId::Box { box_n, index }, DropTarget::BoxTab(to_box)) => {
-            if box_n == to_box {
-                Ok(DropAction::NoOp)
-            } else if box_full(to_box) {
-                Err(DropError::BoxFull(to_box))
-            } else {
-                Ok(DropAction::MoveBoxToBox {
-                    from_box: box_n,
-                    from_i: index,
-                    to_box,
-                })
-            }
-        }
-        (SlotId::Box { .. }, DropTarget::Slot(SlotId::Daycare)) => {
-            Err(DropError::OnlyPartyToDaycare)
-        }
-
-        // ---- from the daycare ----
-        (SlotId::Daycare, DropTarget::Slot(SlotId::Party(_)) | DropTarget::Party) => {
-            if party_full {
-                Err(DropError::PartyFull)
-            } else {
-                Ok(DropAction::TakeDaycare)
-            }
-        }
-        (SlotId::Daycare, DropTarget::Slot(SlotId::Daycare)) => Ok(DropAction::NoOp),
-        (SlotId::Daycare, _) => Err(DropError::DaycareToPartyOnly),
-    }
-}
+use crate::storage::slots::SlotId;
+use crate::storage::transfer::DropAction;
 
 /// Apply a validated action. Returns where the dragged mon ended up (so
 /// selection can follow it), or a user-facing message if the save
@@ -263,7 +57,7 @@ pub fn perform_drop(save: &mut SaveFile, action: DropAction) -> Result<Option<Sl
                 })
             })
             .map_err(|e| bad(&e)),
-        DropAction::DepositDaycare(p) => {
+        DropAction::DepositDaycare(p, _) => {
             if p >= save.party().len() {
                 return Err("Could not move the Pokémon: it is no longer there".to_owned());
             }
@@ -278,9 +72,9 @@ pub fn perform_drop(save: &mut SaveFile, action: DropAction) -> Result<Option<Sl
             save.set_daycare(Some((&box_record, &ot, &nick)))
                 .map_err(|e| bad(&e))?;
             save.party_mut().remove(p);
-            Ok(Some(SlotId::Daycare))
+            Ok(Some(SlotId::Daycare(0)))
         }
-        DropAction::TakeDaycare => {
+        DropAction::TakeDaycare(_) => {
             let Some((record, nick, ot)) = save.daycare().map(|view| {
                 let mut rec = [0u8; offsets::BOX_MON_SIZE];
                 rec.copy_from_slice(view.mon().as_bytes());
@@ -298,28 +92,10 @@ pub fn perform_drop(save: &mut SaveFile, action: DropAction) -> Result<Option<Sl
     }
 }
 
-/// The box numbers a [`DropAction`] writes to — the caller flushes the
-/// live working copy to its bank slot for each (see the mutation
-/// epilogue in `mod.rs`).
-pub fn boxes_touched(action: DropAction) -> Vec<usize> {
-    match action {
-        DropAction::NoOp
-        | DropAction::PartyReorder(..)
-        | DropAction::DepositDaycare(_)
-        | DropAction::TakeDaycare => vec![],
-        DropAction::BoxReorder(n, ..)
-        | DropAction::SwapPartyBox { box_n: n, .. }
-        | DropAction::Deposit { box_n: n, .. }
-        | DropAction::Withdraw { box_n: n, .. } => vec![n],
-        DropAction::MoveBoxToBox {
-            from_box, to_box, ..
-        } => vec![from_box, to_box],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::transfer::{validate_drop, DropError, DropTarget};
     use pksave::gen1::data::DEX_TO_INDEX;
     use pksave::gen1::pokemon::{BoxMonMut, MonMut, PartyMonMut};
     use pksave::gen1::save::GameVariant;
@@ -463,7 +239,7 @@ mod tests {
             Err(DropError::PartyFull)
         );
         assert_eq!(
-            validate_drop(&save, SlotId::Daycare, DropTarget::Party),
+            validate_drop(&save, SlotId::Daycare(0), DropTarget::Party),
             Err(DropError::PartyFull)
         );
         assert_eq!(
@@ -519,25 +295,25 @@ mod tests {
     fn daycare_rules() {
         let mut save = fixture();
         assert_eq!(
-            validate_drop(&save, party(0), DropTarget::Slot(SlotId::Daycare)),
-            Ok(DropAction::DepositDaycare(0))
+            validate_drop(&save, party(0), DropTarget::Slot(SlotId::Daycare(0))),
+            Ok(DropAction::DepositDaycare(0, 0))
         );
         assert_eq!(
-            validate_drop(&save, boxed(1, 0), DropTarget::Slot(SlotId::Daycare)),
+            validate_drop(&save, boxed(1, 0), DropTarget::Slot(SlotId::Daycare(0))),
             Err(DropError::OnlyPartyToDaycare)
         );
 
-        perform_drop(&mut save, DropAction::DepositDaycare(0)).unwrap();
+        perform_drop(&mut save, DropAction::DepositDaycare(0, 0)).unwrap();
         assert_eq!(
-            validate_drop(&save, party(0), DropTarget::Slot(SlotId::Daycare)),
+            validate_drop(&save, party(0), DropTarget::Slot(SlotId::Daycare(0))),
             Err(DropError::DaycareOccupied)
         );
         assert_eq!(
-            validate_drop(&save, SlotId::Daycare, DropTarget::Party),
-            Ok(DropAction::TakeDaycare)
+            validate_drop(&save, SlotId::Daycare(0), DropTarget::Party),
+            Ok(DropAction::TakeDaycare(0))
         );
         assert_eq!(
-            validate_drop(&save, SlotId::Daycare, DropTarget::BoxTab(1)),
+            validate_drop(&save, SlotId::Daycare(0), DropTarget::BoxTab(1)),
             Err(DropError::DaycareToPartyOnly)
         );
     }
@@ -570,11 +346,11 @@ mod tests {
     fn daycare_round_trip_via_perform_drop() {
         let mut save = fixture();
         let nick = save.party().nickname(0);
-        perform_drop(&mut save, DropAction::DepositDaycare(0)).unwrap();
+        perform_drop(&mut save, DropAction::DepositDaycare(0, 0)).unwrap();
         assert_eq!(save.party().len(), 1);
         assert_eq!(save.daycare().map(|d| d.nickname()), Some(nick.clone()));
 
-        perform_drop(&mut save, DropAction::TakeDaycare).unwrap();
+        perform_drop(&mut save, DropAction::TakeDaycare(0)).unwrap();
         assert!(save.daycare().is_none());
         assert_eq!(save.party().len(), 2);
         assert_eq!(save.party().nickname(1), nick);
