@@ -38,6 +38,12 @@ const DETAIL_DEFAULT_WIDTH: f32 = 460.0;
 /// row included — fits the viewport without scrolling (issue #43).
 const COMPACT_MAX_HEIGHT: f32 = 430.0;
 const COMPACT_MAX_WIDTH: f32 = 480.0;
+/// Below this width the party takes two rows, so names stay readable, if
+/// the column is at least this high.
+const TWO_ROW_PARTY_MAX_WIDTH: f32 = 620.0;
+const TWO_ROW_PARTY_MIN_HEIGHT: f32 = 540.0;
+/// Height of the box grid when the screen scrolls as one page.
+const STACKED_GRID_HEIGHT: f32 = 250.0;
 
 pub struct StorageState {
     pub selected: Option<SlotId>,
@@ -74,29 +80,36 @@ pub fn ui(
     // ---- detail editor (the screen's one scroll container): beside the
     // grid when it fits, stacked under it at very narrow viewports ----
     let mut touched = false;
+    let mut synced = false;
     let mut touched_boxes: Vec<usize> = Vec::new();
     let selected = state.selected;
-    let detail_contents = |ui: &mut egui::Ui| {
-        egui::ScrollArea::vertical()
-            .id_salt("storage_detail_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if detail::ui(ui, doc, selected) {
-                    touched = true;
-                    if let Some(SlotId::Box { box_n, .. }) = selected {
-                        touched_boxes.push(box_n);
-                    }
-                }
-            });
+    let mut detail_contents = |ui: &mut egui::Ui, doc: &mut Gen1Doc| {
+        if detail::ui(ui, doc, selected) {
+            touched = true;
+            if let Some(SlotId::Box { box_n, .. }) = selected {
+                touched_boxes.push(box_n);
+            }
+        }
     };
     let avail = ui.available_width();
     if avail < CENTER_MIN_WIDTH + DETAIL_MIN_WIDTH {
-        let avail_h = ui.available_height();
-        egui::Panel::bottom("storage_detail_stacked")
-            .resizable(true)
-            .max_size(avail_h * 0.6)
-            .default_size(avail_h * 0.4)
-            .show(ui, detail_contents);
+        // One page: the storage, then the selected Pokémon under it.
+        egui::ScrollArea::vertical()
+            .id_salt("storage_stacked")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                storage(
+                    ui,
+                    doc,
+                    state,
+                    diagnostics,
+                    &mut queued,
+                    &mut synced,
+                    Some(STACKED_GRID_HEIGHT),
+                );
+                ui.add_space(8.0);
+                detail_contents(ui, doc);
+            });
     } else {
         let max_w = avail - CENTER_MIN_WIDTH;
         egui::Panel::right("storage_detail")
@@ -104,27 +117,17 @@ pub fn ui(
             .min_size(DETAIL_MIN_WIDTH.min(max_w))
             .max_size(max_w)
             .default_size(DETAIL_DEFAULT_WIDTH.min(max_w))
-            .show(ui, detail_contents);
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("storage_detail_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| detail_contents(ui, doc));
+            });
+        egui::CentralPanel::default().show(ui, |ui| {
+            storage(ui, doc, state, diagnostics, &mut queued, &mut synced, None);
+        });
     }
-
-    // ---- center: header, party strip, tabs, box grid, action row ----
-    egui::CentralPanel::default().show(ui, |ui| {
-        let compact =
-            ui.available_height() < COMPACT_MAX_HEIGHT || ui.available_width() < COMPACT_MAX_WIDTH;
-        header(ui, doc, state, diagnostics, &mut touched);
-        ui.add_space(6.0);
-        party_strip(ui, doc, state, &mut queued);
-        ui.add_space(8.0);
-        box_tabs(ui, doc, state, &mut queued, compact);
-        ui.add_space(4.0);
-
-        // Reserve room for the action row below the grid.
-        let action_row_reserve = 64.0;
-        let grid_height = (ui.available_height() - action_row_reserve).max(120.0);
-        box_grid(ui, doc, state, grid_height, &mut queued);
-        ui.add_space(6.0);
-        action_row(ui, doc, state, &mut queued);
-    });
+    touched |= synced;
 
     // ---- apply queued mutations after everything is drawn ----
     for action in queued {
@@ -143,6 +146,38 @@ pub fn ui(
         }
         doc.touch();
     }
+}
+
+/// Header, party strip, box tabs, box grid and action row. The grid fills
+/// the available height unless `grid_height` fixes it.
+fn storage(
+    ui: &mut egui::Ui,
+    doc: &mut Gen1Doc,
+    state: &mut StorageState,
+    diagnostics: &[Diagnostic],
+    queued: &mut Vec<Action>,
+    touched: &mut bool,
+    grid_height: Option<f32>,
+) {
+    let compact = ui.available_width() < COMPACT_MAX_WIDTH
+        || (grid_height.is_none() && ui.available_height() < COMPACT_MAX_HEIGHT);
+    let roomy = grid_height.is_some() || ui.available_height() >= TWO_ROW_PARTY_MIN_HEIGHT;
+    let two_rows = roomy && ui.available_width() < TWO_ROW_PARTY_MAX_WIDTH;
+    header(ui, doc, state, diagnostics, touched);
+    ui.add_space(6.0);
+    party_strip(ui, doc, state, queued, two_rows);
+    ui.add_space(8.0);
+    box_tabs(ui, doc, state, queued, compact);
+    ui.add_space(4.0);
+
+    let grid_height = grid_height.unwrap_or_else(|| {
+        // Reserve room for the action row below the grid.
+        let action_row_reserve = 72.0;
+        (ui.available_height() - action_row_reserve).max(120.0)
+    });
+    box_grid(ui, doc, state, grid_height, queued);
+    ui.add_space(6.0);
+    action_row(ui, doc, state, queued);
 }
 
 /// Drop a selection that no longer points at an occupied slot.
@@ -167,7 +202,7 @@ fn header(
     diagnostics: &[Diagnostic],
     touched: &mut bool,
 ) {
-    ui.heading("Pokémon");
+    ui.heading(egui::RichText::new("Pokémon").strong());
     if !doc.save.boxes_initialized() {
         ui.colored_label(
             ui.visuals().warn_fg_color,
@@ -214,7 +249,7 @@ fn header(
 
 /// Copy a slot's display info out of the save.
 fn slot_info(doc: &Gen1Doc, slot: SlotId) -> Option<SlotInfo> {
-    let (nickname, species, level, exp_level) = match slot {
+    let (nickname, species, types, level, exp_level) = match slot {
         SlotId::Party(i) => {
             let party = doc.save.party();
             if i >= party.len() {
@@ -224,6 +259,7 @@ fn slot_info(doc: &Gen1Doc, slot: SlotId) -> Option<SlotInfo> {
             (
                 party.nickname(i),
                 mon.species(),
+                mon.types(),
                 mon.level(),
                 mon.level_from_exp(),
             )
@@ -237,6 +273,7 @@ fn slot_info(doc: &Gen1Doc, slot: SlotId) -> Option<SlotInfo> {
             (
                 view.nickname(index),
                 mon.species(),
+                mon.types(),
                 mon.box_level(),
                 mon.level_from_exp(),
             )
@@ -247,6 +284,7 @@ fn slot_info(doc: &Gen1Doc, slot: SlotId) -> Option<SlotInfo> {
             (
                 view.nickname(),
                 mon.species(),
+                mon.types(),
                 mon.box_level(),
                 mon.level_from_exp(),
             )
@@ -255,69 +293,59 @@ fn slot_info(doc: &Gen1Doc, slot: SlotId) -> Option<SlotInfo> {
     Some(SlotInfo {
         nickname,
         species,
+        types,
         level,
         level_from_exp: (exp_level != level).then_some(exp_level),
     })
 }
 
-/// The 6 party cells plus the daycare cell, sized to the full width.
+/// The 6 party cells plus the daycare cell, sized to the full width, on
+/// one row or two.
 fn party_strip(
     ui: &mut egui::Ui,
     doc: &Gen1Doc,
     state: &mut StorageState,
     queued: &mut Vec<Action>,
+    two_rows: bool,
 ) {
     let party_len = doc.save.party().len();
-    ui.horizontal(|ui| {
+    let hint = if ui.input(|i| i.has_touch_screen()) {
+        "tap to edit · hold for actions"
+    } else {
+        "drag to move · right-click for actions"
+    };
+    ui.horizontal_wrapped(|ui| {
         ui.strong(format!("Party {party_len} / {}", offsets::PARTY_CAPACITY));
-        ui.add_space(8.0);
-        ui.weak("· drag to reorder or move · right-click for actions");
+        ui.weak(hint);
     });
     ui.add_space(2.0);
 
+    let mut slots: Vec<SlotId> = (0..offsets::PARTY_CAPACITY).map(SlotId::Party).collect();
+    slots.push(SlotId::Daycare);
+    let per_row = if two_rows { 4 } else { slots.len() };
     let spacing = ui.spacing().item_spacing.x;
-    // 6 party cells + a separator gap + the daycare cell.
-    let cells = (offsets::PARTY_CAPACITY + 1) as f32;
-    let extra_gap = 12.0;
     // The lower clamp must keep the whole strip inside [`CENTER_MIN_WIDTH`]:
     // a strip wider than the column expands this `Ui`'s layout width, so
     // the box grid below lays out under the detail panel and its clipped
     // right columns stop taking clicks and drops (issue #47).
-    let slot_w =
-        ((ui.available_width() - spacing * (cells - 1.0) - extra_gap) / cells).clamp(40.0, 190.0);
+    let slot_w = ((ui.available_width() - spacing * (per_row - 1) as f32) / per_row as f32)
+        .clamp(40.0, 190.0);
     let size = egui::vec2(slot_w, 44.0);
-
-    ui.horizontal(|ui| {
-        for i in 0..offsets::PARTY_CAPACITY {
-            let slot = SlotId::Party(i);
-            slots::slot_cell(
-                ui,
-                doc,
-                slot,
-                size,
-                slot_info(doc, slot),
-                &mut state.selected,
-                queued,
-            );
-        }
-        ui.add_space(extra_gap);
-        ui.vertical(|ui| {
-            ui.set_width(slot_w);
-            slots::slot_cell(
-                ui,
-                doc,
-                SlotId::Daycare,
-                egui::vec2(
-                    slot_w,
-                    44.0 - ui.text_style_height(&egui::TextStyle::Small) - 2.0,
-                ),
-                slot_info(doc, SlotId::Daycare),
-                &mut state.selected,
-                queued,
-            );
-            ui.small("Daycare");
+    for row in slots.chunks(per_row) {
+        ui.horizontal(|ui| {
+            for &slot in row {
+                slots::slot_cell(
+                    ui,
+                    doc,
+                    slot,
+                    size,
+                    slot_info(doc, slot),
+                    &mut state.selected,
+                    queued,
+                );
+            }
         });
-    });
+    }
 }
 
 /// The 12 box tabs; every tab is also a drop target ("move to box N").
@@ -578,10 +606,8 @@ mod layout_tests {
     struct Layout {
         /// `available_width()` handed to the screen by its parent.
         avail: f32,
-        /// Width of the side-by-side detail panel, if it was shown.
+        /// Width of the side-by-side detail panel; `None` when stacked.
         side_panel_w: Option<f32>,
-        /// Height of the stacked (bottom) detail panel, if it was shown.
-        stacked_panel_h: Option<f32>,
     }
 
     /// Render the storage screen for a few frames at the given viewport
@@ -603,35 +629,21 @@ mod layout_tests {
             });
             output.textures_delta.clear(); // nothing is painted
         }
-        let panel_size =
-            |id: &str| super::widget_tests::panel_state(&ctx, id).map(|s| s.outer_rect.size());
+        let panel = super::widget_tests::panel_state(&ctx, "storage_detail");
         Layout {
             avail,
-            side_panel_w: panel_size("storage_detail").map(|s| s.x),
-            stacked_panel_h: panel_size("storage_detail_stacked").map(|s| s.y),
+            side_panel_w: panel.map(|s| s.outer_rect.width()),
         }
     }
 
-    /// Whatever the mode, the center column keeps a usable width.
+    /// Next to the detail panel, the center column keeps a usable width.
     fn assert_center_keeps_width(layout: &Layout, size: egui::Vec2) {
-        match (layout.side_panel_w, layout.stacked_panel_h) {
-            (Some(w), None) => {
-                let center = layout.avail - w;
-                assert!(
-                    center >= CENTER_MIN_WIDTH - 0.5,
-                    "detail panel ({w}px) squeezes the center to {center}px at {size:?}"
-                );
-            }
-            (None, Some(h)) => {
-                // Stacked: the grid gets the full width; the detail must
-                // still leave the grid its minimum height.
-                assert!(
-                    h <= size.y * 0.65,
-                    "stacked detail ({h}px) swallows the grid at {size:?}"
-                );
-            }
-            other => panic!("expected exactly one detail panel, got {other:?} at {size:?}"),
-        }
+        let w = layout.side_panel_w.expect("side-by-side");
+        let center = layout.avail - w;
+        assert!(
+            center >= CENTER_MIN_WIDTH - 0.5,
+            "detail panel ({w}px) squeezes the center to {center}px at {size:?}"
+        );
     }
 
     #[test]
@@ -657,10 +669,9 @@ mod layout_tests {
     fn very_narrow_viewport_stacks_the_detail() {
         let layout = layout_at(egui::vec2(500.0, 400.0));
         assert!(
-            layout.side_panel_w.is_none() && layout.stacked_panel_h.is_some(),
+            layout.side_panel_w.is_none(),
             "expected the stacked layout below {}pt",
             CENTER_MIN_WIDTH + DETAIL_MIN_WIDTH
         );
-        assert_center_keeps_width(&layout, egui::vec2(500.0, 400.0));
     }
 }

@@ -7,6 +7,8 @@ use pksave::gen1::offsets;
 use pksave::gen1::trainer::Badge;
 
 use crate::gen1::Gen1Doc;
+use crate::theme;
+use crate::widgets::humanize;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum FlagsTab {
@@ -35,14 +37,13 @@ const BADGE_NAMES: [&str; 8] = [
 ];
 
 pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut FlagsState) {
-    ui.heading("Flags");
-    ui.add_space(4.0);
+    theme::title(ui, "Events", "What has happened in your adventure so far.");
 
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.tab, FlagsTab::Events, "Events");
-        ui.selectable_value(&mut state.tab, FlagsTab::BadgesFly, "Badges + Fly");
+    ui.horizontal_wrapped(|ui| {
+        ui.selectable_value(&mut state.tab, FlagsTab::Events, "Story events");
+        ui.selectable_value(&mut state.tab, FlagsTab::BadgesFly, "Badges and Fly");
         ui.selectable_value(&mut state.tab, FlagsTab::HiddenItems, "Hidden items");
-        ui.selectable_value(&mut state.tab, FlagsTab::Missables, "Missables");
+        ui.selectable_value(&mut state.tab, FlagsTab::Missables, "Map objects");
     });
     ui.separator();
 
@@ -60,23 +61,25 @@ fn events_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut FlagsState) {
         ui.label("Filter:");
         ui.add(
             egui::TextEdit::singleline(&mut state.filter)
-                .hint_text("e.g. BADGE, RIVAL, SILPH…")
+                .hint_text("e.g. badge, rival, silph…")
                 .desired_width(260.0),
         );
     });
     ui.add_space(4.0);
 
-    let needle = state.filter.to_uppercase();
+    // Matches the name as shown and as the disassembly spells it.
+    let needle = state.filter.trim().to_uppercase().replace(' ', "_");
     let flags: Vec<(usize, &'static str, bool)> = doc
         .save
         .named_event_flags()
         .filter(|(_, name, _)| needle.is_empty() || name.contains(&needle))
         .collect();
-    ui.weak(format!("{} named flag(s)", flags.len()));
+    ui.weak(format!("{} events", flags.len()));
 
     TableBuilder::new(ui)
         .id_salt("flags_events")
         .striped(true)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .column(Column::exact(60.0))
         .column(Column::exact(50.0))
         .column(Column::remainder())
@@ -92,7 +95,7 @@ fn events_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut FlagsState) {
             });
         })
         .body(|body| {
-            body.rows(20.0, flags.len(), |mut row| {
+            body.rows(24.0, flags.len(), |mut row| {
                 let (bit, name, value) = flags[row.index()];
                 row.col(|ui| {
                     ui.monospace(format!("{bit}"));
@@ -105,7 +108,9 @@ fn events_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut FlagsState) {
                     }
                 });
                 row.col(|ui| {
-                    ui.monospace(name);
+                    let title = humanize(name.trim_start_matches("EVENT_"));
+                    ui.add(egui::Label::new(title).truncate())
+                        .on_hover_text(name);
                 });
             });
         });
@@ -117,27 +122,28 @@ fn events_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut FlagsState) {
 
 fn badges_fly_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc) {
     let mut touched = false;
-    ui.columns(2, |columns| {
-        columns[0].group(|ui| {
-            ui.strong("Badges");
-            for (badge, name) in Badge::ALL.into_iter().zip(BADGE_NAMES) {
-                let mut has = doc.save.has_badge(badge);
-                if ui.checkbox(&mut has, name).changed() {
-                    doc.save.set_badge(badge, has);
-                    touched = true;
+    theme::two_columns(ui, |ui, column| {
+        if column == 0 {
+            theme::card(ui, "Badges", |ui| {
+                for (badge, name) in Badge::ALL.into_iter().zip(BADGE_NAMES) {
+                    let mut has = doc.save.has_badge(badge);
+                    if ui.checkbox(&mut has, name).changed() {
+                        doc.save.set_badge(badge, has);
+                        touched = true;
+                    }
                 }
-            }
-        });
-        columns[1].group(|ui| {
-            ui.strong("Fly destinations");
-            for (index, town) in TOWN_NAMES.iter().enumerate() {
-                let mut visited = doc.save.town_visited(index);
-                if ui.checkbox(&mut visited, *town).changed() {
-                    doc.save.set_town_visited(index, visited);
-                    touched = true;
+            });
+        } else {
+            theme::card(ui, "Fly destinations", |ui| {
+                for (index, town) in TOWN_NAMES.iter().enumerate() {
+                    let mut visited = doc.save.town_visited(index);
+                    if ui.checkbox(&mut visited, *town).changed() {
+                        doc.save.set_town_visited(index, visited);
+                        touched = true;
+                    }
                 }
-            }
-        });
+            });
+        }
     });
     if touched {
         doc.touch();
@@ -157,6 +163,7 @@ fn hidden_items_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc) {
     TableBuilder::new(ui)
         .id_salt("flags_hidden_items")
         .striped(true)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .column(Column::exact(60.0))
         .column(Column::exact(70.0))
         .column(Column::remainder())
@@ -170,7 +177,7 @@ fn hidden_items_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc) {
             header.col(|_| {});
         })
         .body(|body| {
-            body.rows(20.0, offsets::HIDDEN_ITEM_FLAGS_LEN * 8, |mut row| {
+            body.rows(24.0, offsets::HIDDEN_ITEM_FLAGS_LEN * 8, |mut row| {
                 let bit = row.index();
                 row.col(|ui| {
                     ui.monospace(format!("{bit}"));
@@ -202,6 +209,7 @@ fn missables_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc) {
     TableBuilder::new(ui)
         .id_salt("flags_missables")
         .striped(true)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .column(Column::exact(60.0))
         .column(Column::exact(50.0))
         .column(Column::remainder())
@@ -215,7 +223,7 @@ fn missables_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc) {
             header.col(|_| {});
         })
         .body(|body| {
-            body.rows(20.0, 256, |mut row| {
+            body.rows(24.0, 256, |mut row| {
                 let bit = row.index();
                 row.col(|ui| {
                     ui.monospace(format!("{bit}"));

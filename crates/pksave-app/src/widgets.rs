@@ -36,6 +36,22 @@ pub fn name_outcome(
     }
 }
 
+/// A disassembly constant as a title: `ROUTE_12_GATE_2F` becomes
+/// "Route 12 Gate 2F". Parts with a digit keep their capitals.
+pub fn humanize(constant: &str) -> String {
+    let words: Vec<String> = constant
+        .split('_')
+        .filter(|word| !word.is_empty())
+        .map(|word| match word.chars().next() {
+            Some(first) if !word.contains(|c: char| c.is_ascii_digit()) => {
+                first.to_string() + &word[first.len_utf8()..].to_lowercase()
+            }
+            _ => word.to_owned(),
+        })
+        .collect();
+    words.join(" ")
+}
+
 /// Text editor for a name field. `validate` says why a name cannot be
 /// stored; `hint` describes what can. Keeps the in-progress string in
 /// egui temp memory; returns `Some(new_name)` only when the content is
@@ -107,7 +123,8 @@ pub fn search_combo(
     let mut picked = None;
     egui::ComboBox::from_id_salt(combo_id)
         .selected_text(selected_text)
-        .width(170.0)
+        // Leaves room on a phone for the controls that follow it.
+        .width((ui.available_width() - 190.0).clamp(110.0, 170.0))
         // The default CloseOnClick would close the popup when the filter
         // box itself is clicked; keep it open until a selection (closed
         // manually below) or a click outside.
@@ -231,6 +248,14 @@ mod tests {
         );
     }
 
+    #[test]
+    fn humanize_reads_like_a_title() {
+        assert_eq!(humanize("ROUTE_12_GATE_2F"), "Route 12 Gate 2F");
+        assert_eq!(humanize("GOT_TOWN_MAP"), "Got Town Map");
+        assert_eq!(humanize("SILPH_CO_B1F"), "Silph Co B1F");
+        assert_eq!(humanize(""), "");
+    }
+
     /// Every non-ASCII symbol the UI renders must have a glyph in egui's
     /// default fonts — anything missing shows up as a tofu box (□).
     #[test]
@@ -238,7 +263,7 @@ mod tests {
         use egui::text::{FontDefinitions, Fonts};
 
         // Symbols used in proportional text (labels, buttons, headings).
-        const PROPORTIONAL: &str = "—·…é⚠🗑📂✚⬆⬇■💾★✏ℹ⛔➡•×∑↻≠";
+        const PROPORTIONAL: &str = "—·…é⚠🗑📂✚⬆⬇■💾★✏ℹ⛔➡•×∑↻≠☰⟲⟳🏠👤🎒📖⚑🗺🏆🔧🕘";
         // Symbols used in monospace text (hex ASCII gutter, diff lines).
         const MONOSPACE: &str = "·é—";
 

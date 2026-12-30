@@ -6,6 +6,7 @@ use pksave::gen1::offsets;
 
 use crate::gen1::widgets;
 use crate::gen1::Gen1Doc;
+use crate::theme;
 
 pub struct ItemsState {
     pub bag_add_id: u8,
@@ -29,37 +30,54 @@ enum Which {
 }
 
 pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut ItemsState) {
-    ui.heading("Items");
-    ui.add_space(4.0);
+    theme::title(
+        ui,
+        "Items",
+        "What you carry in the bag, and what is stored in the PC.",
+    );
     let mut touched = false;
     let item_options = widgets::item_options();
 
-    ui.columns(2, |columns| {
+    // Rows of an item list don't wrap, so this needs more room than
+    // `theme::two_columns` asks for.
+    let mut panel = |ui: &mut egui::Ui, which: Which, height: f32| {
+        let (title, capacity, add_id) = match which {
+            Which::Bag => ("Bag", offsets::BAG_CAPACITY, &mut state.bag_add_id),
+            Which::Pc => ("Item PC", offsets::PC_ITEM_CAPACITY, &mut state.pc_add_id),
+        };
         touched |= list_panel(
-            &mut columns[0],
+            ui,
             doc,
-            Which::Bag,
-            "Bag",
-            offsets::BAG_CAPACITY,
-            &mut state.bag_add_id,
+            which,
+            title,
+            capacity,
+            add_id,
             &item_options,
+            height,
         );
-        touched |= list_panel(
-            &mut columns[1],
-            doc,
-            Which::Pc,
-            "Item PC",
-            offsets::PC_ITEM_CAPACITY,
-            &mut state.pc_add_id,
-            &item_options,
-        );
-    });
+    };
+    let height = ui.available_height();
+    if ui.available_width() < 700.0 {
+        egui::ScrollArea::vertical()
+            .id_salt("items_screen")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                panel(ui, Which::Bag, height * 0.6);
+                panel(ui, Which::Pc, height * 0.6);
+            });
+    } else {
+        ui.columns(2, |columns| {
+            panel(&mut columns[0], Which::Bag, height);
+            panel(&mut columns[1], Which::Pc, height);
+        });
+    }
 
     if touched {
         doc.touch();
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn list_panel(
     ui: &mut egui::Ui,
     doc: &mut Gen1Doc,
@@ -68,16 +86,14 @@ fn list_panel(
     capacity: usize,
     add_id: &mut u8,
     item_options: &[(u16, String)],
+    height: f32,
 ) -> bool {
     let mut touched = false;
     let len = view_len(doc, which);
 
-    ui.group(|ui| {
-        ui.strong(format!("{title} — {len} / {capacity}"));
-        ui.add_space(2.0);
-
-        // Fill the window height, keeping room for the add row below.
-        let list_height = (ui.available_height() - 76.0).max(160.0);
+    theme::card(ui, &format!("{title} ({len} / {capacity})"), |ui| {
+        // Fill the given height, keeping room for the add row below.
+        let list_height = (height - 130.0).max(160.0);
         egui::ScrollArea::vertical()
             .id_salt((title, "list"))
             .max_height(list_height)
@@ -106,28 +122,29 @@ fn list_panel(
                             with_list(doc, which, |list| list.set_qty(index, qty));
                             touched = true;
                         }
-                        if ui.small_button("⬆").clicked() && index > 0 {
+                        if ui.small_button("⬆").on_hover_text("Move up").clicked() && index > 0 {
                             with_list(doc, which, |list| list.swap(index, index - 1));
                             touched = true;
                         }
-                        if ui.small_button("⬇").clicked() && index + 1 < len {
+                        if ui.small_button("⬇").on_hover_text("Move down").clicked()
+                            && index + 1 < len
+                        {
                             with_list(doc, which, |list| list.swap(index, index + 1));
                             touched = true;
                         }
-                        if ui.small_button("🗑").clicked() {
+                        if ui.small_button("🗑").on_hover_text("Remove").clicked() {
                             with_list(doc, which, |list| list.remove(index));
                             touched = true;
                         }
                     });
                 }
                 if len == 0 {
-                    ui.weak("(empty)");
+                    ui.weak("Empty. Add an item below.");
                 }
             });
 
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("Add:");
+        ui.horizontal_wrapped(|ui| {
             if let Some(new_id) = widgets::search_combo(
                 ui,
                 (title, "add"),
@@ -142,6 +159,18 @@ fn list_panel(
                 let mut ok = false;
                 with_list(doc, which, |list| ok = list.add(id, 1).is_ok());
                 touched |= ok;
+            }
+            if ui
+                .add_enabled(len > 0, egui::Button::new("Max all"))
+                .on_hover_text(format!("Set every quantity to {MAX_QTY}"))
+                .clicked()
+            {
+                with_list(doc, which, |list| {
+                    for index in 0..len {
+                        list.set_qty(index, MAX_QTY);
+                    }
+                });
+                touched = true;
             }
         });
     });

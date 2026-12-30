@@ -8,6 +8,7 @@ mod items;
 mod map;
 mod overview;
 mod pokedex;
+mod quick;
 mod regions;
 mod spans;
 mod storage;
@@ -17,24 +18,24 @@ mod widgets;
 use pksave::gen1::detect::detect_variant;
 use pksave::gen1::offsets;
 use pksave::gen1::save::{GameVariant, SaveFile};
-use pksave::{Diagnostic, LoadError, SaveGame};
+use pksave::{AnySave, Diagnostic, LoadError, SaveGame};
 
-use crate::editor::GameEditor;
+use crate::editor::{GameEditor, QuickAction};
 use crate::history::spans::FieldSpan;
 use crate::screens::hex::Region;
 use crate::screens::Screen;
 
 const SCREENS: [Screen; 10] = [
     Screen::Overview,
-    Screen::Trainer,
     Screen::Pokemon,
     Screen::Items,
     Screen::Pokedex,
-    Screen::Flags,
+    Screen::Trainer,
     Screen::Map,
+    Screen::Flags,
     Screen::HallOfFame,
-    Screen::Hex,
     Screen::History,
+    Screen::Hex,
 ];
 
 /// The save as the Gen 1 screens see it.
@@ -107,6 +108,23 @@ impl GameEditor for Gen1Editor {
     fn replace_save(&mut self, bytes: Vec<u8>) -> Result<(), LoadError> {
         self.doc.save = SaveFile::from_bytes(bytes)?;
         Ok(())
+    }
+
+    fn checkpoint(&self) -> AnySave {
+        AnySave::Gen1(self.doc.save.clone())
+    }
+
+    fn rewind(&mut self, checkpoint: AnySave) {
+        let AnySave::Gen1(save) = checkpoint;
+        self.doc.save = save;
+    }
+
+    fn quick_actions(&self) -> &'static [QuickAction] {
+        &quick::ACTIONS
+    }
+
+    fn run_quick_action(&mut self, index: usize) {
+        quick::run(&mut self.doc, index);
     }
 
     fn take_touched(&mut self) -> bool {

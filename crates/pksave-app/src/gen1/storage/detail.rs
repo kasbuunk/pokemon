@@ -19,6 +19,7 @@ use super::editor::{apply_mon_edits, common_editor, expected_stats, MonSnapshot}
 use super::slots::SlotId;
 use crate::gen1::widgets;
 use crate::gen1::Gen1Doc;
+use crate::theme;
 
 /// Render the editor for `slot`. Returns whether anything changed.
 pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, slot: Option<SlotId>) -> bool {
@@ -27,9 +28,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, slot: Option<SlotId>) -> bool {
         ui.weak("Drag slots to move; right-click for actions.");
         return false;
     };
-    legend(ui);
-    ui.add_space(4.0);
-    match slot {
+    let touched = match slot {
         SlotId::Party(i) if i < doc.save.party().len() => party_detail(ui, doc, i),
         SlotId::Box { box_n, index } if index < doc.save.box_(box_n).len() => {
             box_detail(ui, doc, box_n, index)
@@ -39,7 +38,9 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, slot: Option<SlotId>) -> bool {
             ui.weak("Select a Pokémon to edit it.");
             false
         }
-    }
+    };
+    legend(ui);
+    touched
 }
 
 /// One-line key for the field-class markers.
@@ -82,90 +83,96 @@ fn party_detail(ui: &mut egui::Ui, doc: &mut Gen1Doc, i: usize) -> bool {
     let base = BASE_STATS[usize::from(INDEX_TO_DEX[usize::from(snap.species)])];
 
     // ---- identity ----
-    ui.horizontal(|ui| {
-        ui.label("Species:");
-        if let Some(internal) = widgets::species_combo(ui, ("party_species", i), snap.species) {
-            let new_dex = INDEX_TO_DEX[usize::from(internal)];
-            let new_base = BASE_STATS[usize::from(new_dex)];
-            let mut party = doc.save.party_mut();
-            party.set_species(i, internal);
-            let mut mon = party.mon_mut(i);
-            mon.set_types(new_base.type1, new_base.type2);
-            mon.set_catch_rate(new_base.catch_rate);
-            touched = true;
-        }
-        ui.label("Nickname:");
-        if let Some(name) = widgets::name_edit(ui, ("party_nick", i), &nickname) {
-            if doc.save.party_mut().set_nickname(i, &name).is_ok() {
+    theme::card(ui, &nickname, |ui| {
+        egui::Grid::new("identity").num_columns(2).show(ui, |ui| {
+            ui.label("Species:");
+            if let Some(internal) = widgets::species_combo(ui, ("party_species", i), snap.species) {
+                let new_dex = INDEX_TO_DEX[usize::from(internal)];
+                let new_base = BASE_STATS[usize::from(new_dex)];
+                let mut party = doc.save.party_mut();
+                party.set_species(i, internal);
+                let mut mon = party.mon_mut(i);
+                mon.set_types(new_base.type1, new_base.type2);
+                mon.set_catch_rate(new_base.catch_rate);
                 touched = true;
             }
-        }
-        ui.label("OT:");
-        if let Some(name) = widgets::name_edit(ui, ("party_ot", i), &ot_name) {
-            if doc.save.party_mut().set_ot_name(i, &name).is_ok() {
-                touched = true;
+            ui.end_row();
+            ui.label("Nickname:");
+            if let Some(name) = widgets::name_edit(ui, ("party_nick", i), &nickname) {
+                if doc.save.party_mut().set_nickname(i, &name).is_ok() {
+                    touched = true;
+                }
             }
-        }
-    });
+            ui.end_row();
+            ui.label("OT:");
+            if let Some(name) = widgets::name_edit(ui, ("party_ot", i), &ot_name) {
+                if doc.save.party_mut().set_ot_name(i, &name).is_ok() {
+                    touched = true;
+                }
+            }
+        });
 
-    // ---- level & exp ----
-    ui.horizontal(|ui| {
-        ui.label("∑ Level:");
-        let mut new_level = level;
-        if widgets::byte_stepper(ui, &mut new_level, 1..=100) {
-            doc.save
-                .party_mut()
-                .mon_mut(i)
-                .set_level_coherent(new_level);
-            touched = true;
-        }
-        ui.weak("(sets exp & stats coherently, full-heals)");
-    });
-    let level_from_exp = snap.level_from_exp();
-    ui.horizontal(|ui| {
-        ui.label("Exp:");
-        let mut exp = snap.exp;
-        if ui
-            .add(
-                egui::DragValue::new(&mut exp)
-                    .range(0..=0x00FF_FFFFu32)
-                    .speed(100),
-            )
-            .changed()
-        {
-            doc.save.party_mut().mon_mut(i).set_exp(exp);
-            touched = true;
-        }
-        if level == level_from_exp {
-            ui.weak(format!("matches level {level}"));
-        } else {
-            drift_label(
-                ui,
-                format!("⚠ game will treat this as level {level_from_exp}"),
-            )
-            .on_hover_text(
-                "In Gen 1 the level is derived from experience on withdrawal and at \
+        // ---- level & exp ----
+        ui.horizontal_wrapped(|ui| {
+            ui.label("∑ Level:");
+            let mut new_level = level;
+            if widgets::byte_stepper(ui, &mut new_level, 1..=100) {
+                doc.save
+                    .party_mut()
+                    .mon_mut(i)
+                    .set_level_coherent(new_level);
+                touched = true;
+            }
+            ui.weak("(sets exp & stats coherently, full-heals)");
+        });
+        let level_from_exp = snap.level_from_exp();
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Exp:");
+            let mut exp = snap.exp;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut exp)
+                        .range(0..=0x00FF_FFFFu32)
+                        .speed(100),
+                )
+                .changed()
+            {
+                doc.save.party_mut().mon_mut(i).set_exp(exp);
+                touched = true;
+            }
+            if level == level_from_exp {
+                ui.weak(format!("matches level {level}"));
+            } else {
+                drift_label(
+                    ui,
+                    format!("⚠ game will treat this as level {level_from_exp}"),
+                )
+                .on_hover_text(
+                    "In Gen 1 the level is derived from experience on withdrawal and at \
                  the next experience gain; a mismatched level byte silently changes \
                  in play.",
-            );
+                );
+                if ui
+                    .button(format!("Set level to {level_from_exp}"))
+                    .on_hover_text(
+                        "Accept the exp-derived level; exp and current HP stay untouched",
+                    )
+                    .clicked()
+                {
+                    doc.save.party_mut().mon_mut(i).sync_level_from_exp();
+                    touched = true;
+                }
+            }
             if ui
-                .button(format!("Set level to {level_from_exp}"))
-                .on_hover_text("Accept the exp-derived level; exp and current HP stay untouched")
+                .button("Sync exp from level")
+                .on_hover_text("exp := exp_for_level(growth curve, level)")
                 .clicked()
             {
-                doc.save.party_mut().mon_mut(i).sync_level_from_exp();
+                let exp = stats::exp_for_level(base.growth_rate, level);
+                doc.save.party_mut().mon_mut(i).set_exp(exp);
                 touched = true;
             }
-        }
-        if ui
-            .button("Sync exp from level")
-            .on_hover_text("exp := exp_for_level(growth curve, level)")
-            .clicked()
-        {
-            let exp = stats::exp_for_level(base.growth_rate, level);
-            doc.save.party_mut().mon_mut(i).set_exp(exp);
-            touched = true;
-        }
+        });
     });
 
     // ---- common record fields ----
@@ -179,55 +186,55 @@ fn party_detail(ui: &mut egui::Ui, doc: &mut Gen1Doc, i: usize) -> bool {
     }
 
     // ---- calculated stats ----
-    ui.add_space(4.0);
-    ui.strong("∑ Calculated stats");
-    ui.horizontal(|ui| {
-        let mut stored = stats_now;
-        let mut changed = false;
-        for (label, value) in ["Max HP", "Atk", "Def", "Spd", "Spc"]
-            .into_iter()
-            .zip(stored.iter_mut())
-        {
-            ui.label(label);
-            changed |= widgets::word_stepper(ui, value, 0..=999);
-        }
-        if changed {
-            let mut party = doc.save.party_mut();
-            let mut mon = party.mon_mut(i);
-            mon.set_max_hp(stored[0]);
-            mon.set_attack(stored[1]);
-            mon.set_defense(stored[2]);
-            mon.set_speed(stored[3]);
-            mon.set_special(stored[4]);
-            touched = true;
-        }
-    });
-    ui.horizontal(|ui| {
-        let expected = expected_stats(&snap, level);
-        if stats_now == expected {
-            ui.weak("matches the formula");
-        } else {
-            drift_label(
-                ui,
-                format!(
-                    "↻ on withdraw/level-up the game recalculates to {} / {} / {} / {} / {}",
-                    expected[0], expected[1], expected[2], expected[3], expected[4]
-                ),
-            )
-            .on_hover_text(
-                "A difference here is a real in-game state — stat exp is only applied \
+    theme::card(ui, "∑ Calculated stats", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let mut stored = stats_now;
+            let mut changed = false;
+            for (label, value) in ["Max HP", "Atk", "Def", "Spd", "Spc"]
+                .into_iter()
+                .zip(stored.iter_mut())
+            {
+                ui.label(label);
+                changed |= widgets::word_stepper(ui, value, 0..=999);
+            }
+            if changed {
+                let mut party = doc.save.party_mut();
+                let mut mon = party.mon_mut(i);
+                mon.set_max_hp(stored[0]);
+                mon.set_attack(stored[1]);
+                mon.set_defense(stored[2]);
+                mon.set_speed(stored[3]);
+                mon.set_special(stored[4]);
+                touched = true;
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            let expected = expected_stats(&snap, level);
+            if stats_now == expected {
+                ui.weak("matches the formula");
+            } else {
+                drift_label(
+                    ui,
+                    format!(
+                        "↻ on withdraw/level-up the game recalculates to {} / {} / {} / {} / {}",
+                        expected[0], expected[1], expected[2], expected[3], expected[4]
+                    ),
+                )
+                .on_hover_text(
+                    "A difference here is a real in-game state — stat exp is only applied \
                  at level-up and on withdrawal (the Gen 1 'box trick'). Leave it if it \
                  is intentional.",
-            );
-        }
-        if ui
-            .button("Recalculate")
-            .on_hover_text("Recompute the five stats from base stats, DVs and stat exp")
-            .clicked()
-        {
-            doc.save.party_mut().mon_mut(i).recalculate_stats();
-            touched = true;
-        }
+                );
+            }
+            if ui
+                .button("Recalculate")
+                .on_hover_text("Recompute the five stats from base stats, DVs and stat exp")
+                .clicked()
+            {
+                doc.save.party_mut().mon_mut(i).recalculate_stats();
+                touched = true;
+            }
+        });
     });
 
     touched
@@ -242,69 +249,74 @@ fn box_detail(ui: &mut egui::Ui, doc: &mut Gen1Doc, n: usize, i: usize) -> bool 
         (view.nickname(i), view.ot_name(i))
     };
 
-    ui.horizontal(|ui| {
-        ui.label("Species:");
-        if let Some(internal) = widgets::species_combo(ui, ("box_species", n, i), snap.species) {
-            let new_dex = INDEX_TO_DEX[usize::from(internal)];
-            let new_base = BASE_STATS[usize::from(new_dex)];
-            let mut b = doc.save.box_mut(n);
-            b.set_species(i, internal);
-            let mut mon = b.mon_mut(i);
-            mon.set_types(new_base.type1, new_base.type2);
-            mon.set_catch_rate(new_base.catch_rate);
-            touched = true;
-        }
-        ui.label("Nickname:");
-        if let Some(name) = widgets::name_edit(ui, ("box_nick", n, i), &nickname) {
-            if doc.save.box_mut(n).set_nickname(i, &name).is_ok() {
+    theme::card(ui, &nickname, |ui| {
+        egui::Grid::new("identity").num_columns(2).show(ui, |ui| {
+            ui.label("Species:");
+            if let Some(internal) = widgets::species_combo(ui, ("box_species", n, i), snap.species)
+            {
+                let new_dex = INDEX_TO_DEX[usize::from(internal)];
+                let new_base = BASE_STATS[usize::from(new_dex)];
+                let mut b = doc.save.box_mut(n);
+                b.set_species(i, internal);
+                let mut mon = b.mon_mut(i);
+                mon.set_types(new_base.type1, new_base.type2);
+                mon.set_catch_rate(new_base.catch_rate);
                 touched = true;
             }
-        }
-        ui.label("OT:");
-        if let Some(name) = widgets::name_edit(ui, ("box_ot", n, i), &ot_name) {
-            if doc.save.box_mut(n).set_ot_name(i, &name).is_ok() {
-                touched = true;
+            ui.end_row();
+            ui.label("Nickname:");
+            if let Some(name) = widgets::name_edit(ui, ("box_nick", n, i), &nickname) {
+                if doc.save.box_mut(n).set_nickname(i, &name).is_ok() {
+                    touched = true;
+                }
             }
-        }
-    });
+            ui.end_row();
+            ui.label("OT:");
+            if let Some(name) = widgets::name_edit(ui, ("box_ot", n, i), &ot_name) {
+                if doc.save.box_mut(n).set_ot_name(i, &name).is_ok() {
+                    touched = true;
+                }
+            }
+        });
 
-    // ---- level & exp (coherent) ----
-    ui.horizontal(|ui| {
-        ui.label("Level:");
-        let mut level = snap.box_level;
-        if widgets::byte_stepper(ui, &mut level, 1..=100) {
-            doc.save.box_mut(n).mon_mut(i).set_level_coherent(level);
-            touched = true;
-        }
-        ui.weak("(sets exp coherently, full-heals)").on_hover_text(
-            "Sets experience to the start of this level — the game derives a box \
+        // ---- level & exp (coherent) ----
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Level:");
+            let mut level = snap.box_level;
+            if widgets::byte_stepper(ui, &mut level, 1..=100) {
+                doc.save.box_mut(n).mon_mut(i).set_level_coherent(level);
+                touched = true;
+            }
+            ui.weak("(sets exp coherently, full-heals)").on_hover_text(
+                "Sets experience to the start of this level — the game derives a box \
              Pokémon's level from experience on withdrawal, not from the shown level \
              byte. Current HP becomes the max HP it will have when withdrawn.",
-        );
-        ui.separator();
-        ui.label("Exp:");
-        let mut exp = snap.exp;
-        if ui
-            .add(
-                egui::DragValue::new(&mut exp)
-                    .range(0..=0x00FF_FFFFu32)
-                    .speed(100),
-            )
-            .changed()
-        {
-            let mut b = doc.save.box_mut(n);
-            let mut mon = b.mon_mut(i);
-            mon.set_exp(exp);
-            // The shown level byte is cosmetic; keep it agreeing with
-            // exp so the in-game box list shows the truth.
-            let level = mon.level_from_exp();
-            mon.set_box_level(level);
-            touched = true;
-        }
-    });
+            );
+            ui.separator();
+            ui.label("Exp:");
+            let mut exp = snap.exp;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut exp)
+                        .range(0..=0x00FF_FFFFu32)
+                        .speed(100),
+                )
+                .changed()
+            {
+                let mut b = doc.save.box_mut(n);
+                let mut mon = b.mon_mut(i);
+                mon.set_exp(exp);
+                // The shown level byte is cosmetic; keep it agreeing with
+                // exp so the in-game box list shows the truth.
+                let level = mon.level_from_exp();
+                mon.set_box_level(level);
+                touched = true;
+            }
+        });
 
-    touched |= mismatch_repair_chip(ui, doc, &snap, RepairTarget::Box(n, i));
-    withdraw_preview(ui, &snap, "On withdraw");
+        touched |= mismatch_repair_chip(ui, doc, &snap, RepairTarget::Box(n, i));
+        withdraw_preview(ui, &snap, "On withdraw");
+    });
 
     let mut edits = Vec::new();
     common_editor(ui, "box", &snap, &mut edits);
@@ -330,73 +342,76 @@ fn daycare_detail(ui: &mut egui::Ui, doc: &mut Gen1Doc) -> bool {
     };
     let snap = MonSnapshot::read(&BoxMonView::new(&record));
 
-    ui.strong("Daycare");
-    ui.horizontal(|ui| {
-        ui.label("Species:");
-        if let Some(internal) = widgets::species_combo(ui, "daycare_species", snap.species) {
-            let new_base = BASE_STATS[usize::from(INDEX_TO_DEX[usize::from(internal)])];
-            if let Some(mut daycare) = doc.save.daycare_mut() {
-                let mut mon = daycare.mon_mut();
-                mon.set_species(internal);
-                mon.set_types(new_base.type1, new_base.type2);
-                mon.set_catch_rate(new_base.catch_rate);
-                touched = true;
-            }
-        }
-        ui.label("Nickname:");
-        if let Some(name) = widgets::name_edit(ui, "daycare_nick", &nickname) {
-            if let Some(mut daycare) = doc.save.daycare_mut() {
-                if daycare.set_nickname(&name).is_ok() {
+    theme::card(ui, &format!("{nickname} (daycare)"), |ui| {
+        egui::Grid::new("identity").num_columns(2).show(ui, |ui| {
+            ui.label("Species:");
+            if let Some(internal) = widgets::species_combo(ui, "daycare_species", snap.species) {
+                let new_base = BASE_STATS[usize::from(INDEX_TO_DEX[usize::from(internal)])];
+                if let Some(mut daycare) = doc.save.daycare_mut() {
+                    let mut mon = daycare.mon_mut();
+                    mon.set_species(internal);
+                    mon.set_types(new_base.type1, new_base.type2);
+                    mon.set_catch_rate(new_base.catch_rate);
                     touched = true;
                 }
             }
-        }
-        ui.label("OT:");
-        if let Some(name) = widgets::name_edit(ui, "daycare_ot", &ot_name) {
-            if let Some(mut daycare) = doc.save.daycare_mut() {
-                if daycare.set_ot_name(&name).is_ok() {
-                    touched = true;
+            ui.end_row();
+            ui.label("Nickname:");
+            if let Some(name) = widgets::name_edit(ui, "daycare_nick", &nickname) {
+                if let Some(mut daycare) = doc.save.daycare_mut() {
+                    if daycare.set_nickname(&name).is_ok() {
+                        touched = true;
+                    }
                 }
             }
-        }
-    });
+            ui.end_row();
+            ui.label("OT:");
+            if let Some(name) = widgets::name_edit(ui, "daycare_ot", &ot_name) {
+                if let Some(mut daycare) = doc.save.daycare_mut() {
+                    if daycare.set_ot_name(&name).is_ok() {
+                        touched = true;
+                    }
+                }
+            }
+        });
 
-    ui.horizontal(|ui| {
-        ui.label("Level:");
-        let mut level = snap.box_level;
-        if widgets::byte_stepper(ui, &mut level, 1..=100) {
-            if let Some(mut daycare) = doc.save.daycare_mut() {
-                daycare.mon_mut().set_level_coherent(level);
-                touched = true;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Level:");
+            let mut level = snap.box_level;
+            if widgets::byte_stepper(ui, &mut level, 1..=100) {
+                if let Some(mut daycare) = doc.save.daycare_mut() {
+                    daycare.mon_mut().set_level_coherent(level);
+                    touched = true;
+                }
             }
-        }
-        ui.weak("(sets exp coherently, full-heals)").on_hover_text(
-            "Sets experience to the start of this level — the game derives the level \
+            ui.weak("(sets exp coherently, full-heals)").on_hover_text(
+                "Sets experience to the start of this level — the game derives the level \
              from experience when the Pokémon returns to the party.",
-        );
-        ui.separator();
-        ui.label("Exp:");
-        let mut exp = snap.exp;
-        if ui
-            .add(
-                egui::DragValue::new(&mut exp)
-                    .range(0..=0x00FF_FFFFu32)
-                    .speed(100),
-            )
-            .changed()
-        {
-            if let Some(mut daycare) = doc.save.daycare_mut() {
-                let mut mon = daycare.mon_mut();
-                mon.set_exp(exp);
-                let level = mon.level_from_exp();
-                mon.set_box_level(level);
-                touched = true;
+            );
+            ui.separator();
+            ui.label("Exp:");
+            let mut exp = snap.exp;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut exp)
+                        .range(0..=0x00FF_FFFFu32)
+                        .speed(100),
+                )
+                .changed()
+            {
+                if let Some(mut daycare) = doc.save.daycare_mut() {
+                    let mut mon = daycare.mon_mut();
+                    mon.set_exp(exp);
+                    let level = mon.level_from_exp();
+                    mon.set_box_level(level);
+                    touched = true;
+                }
             }
-        }
-    });
+        });
 
-    touched |= mismatch_repair_chip(ui, doc, &snap, RepairTarget::Daycare);
-    withdraw_preview(ui, &snap, "On return to party");
+        touched |= mismatch_repair_chip(ui, doc, &snap, RepairTarget::Daycare);
+        withdraw_preview(ui, &snap, "On return to party");
+    });
 
     let mut edits = Vec::new();
     common_editor(ui, "daycare", &snap, &mut edits);
@@ -430,7 +445,7 @@ fn mismatch_repair_chip(
         return false;
     }
     let mut touched = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         drift_label(
             ui,
             format!(

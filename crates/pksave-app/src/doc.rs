@@ -3,10 +3,52 @@
 
 use std::ops::Range;
 
-use pksave::{changed_ranges, Diagnostic, Game, LoadError, Severity};
+use pksave::{changed_ranges, AnySave, Diagnostic, Game, LoadError, Severity};
 
 use crate::editor::Editor;
 use crate::screens::Screen;
+
+/// How many edits can be undone. A checkpoint is a copy of the save
+/// (32 KiB), so this bounds the memory to a few megabytes.
+const UNDO_LIMIT: usize = 100;
+
+/// Undo and redo as copies of the whole save: it is small, and this way
+/// it works for every edit of every generation.
+struct UndoStack {
+    /// The save as of the last recorded edit.
+    current: AnySave,
+    undo: Vec<AnySave>,
+    redo: Vec<AnySave>,
+    /// The widget being dragged or typed in. Its successive edits are one
+    /// step.
+    interaction: Option<egui::Id>,
+    /// Whether `interaction` already has its step.
+    recorded: bool,
+}
+
+impl UndoStack {
+    fn new(current: AnySave) -> UndoStack {
+        UndoStack {
+            current,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            interaction: None,
+            recorded: false,
+        }
+    }
+
+    fn record(&mut self, now: AnySave) {
+        let before = std::mem::replace(&mut self.current, now);
+        self.redo.clear();
+        if self.interaction.is_some() && std::mem::replace(&mut self.recorded, true) {
+            return;
+        }
+        self.undo.push(before);
+        if self.undo.len() > UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+    }
+}
 
 /// A loaded save plus everything derived from it.
 pub struct Doc {
@@ -31,6 +73,7 @@ pub struct Doc {
     /// serialize the whole buffer every frame.
     serialized: Vec<u8>,
     touched: bool,
+    undo: UndoStack,
 }
 
 impl Doc {
@@ -43,6 +86,7 @@ impl Doc {
         // Genuinely bad checksums in the file as opened must warn.
         let diagnostics = editor.save().diagnostics();
         Ok(Doc {
+            undo: UndoStack::new(editor.checkpoint()),
             original: bytes.clone(),
             loaded_original: bytes.clone(),
             editor,
@@ -60,6 +104,7 @@ impl Doc {
         let editor = Editor::new_empty(game);
         let bytes = editor.save().to_bytes();
         Doc {
+            undo: UndoStack::new(editor.checkpoint()),
             original: bytes.clone(),
             loaded_original: bytes.clone(),
             diagnostics: editor.save().diagnostics_as_saved(),
@@ -98,7 +143,74 @@ impl Doc {
         &self.serialized
     }
 
+    /// Tell undo which widget the user is dragging or typing in, if any.
+    /// Everything it changes until the user lets go is undone as one.
+    pub fn track_interaction(&mut self, widget: Option<egui::Id>) {
+        if self.undo.interaction != widget {
+            self.undo.interaction = widget;
+            self.undo.recorded = false;
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.undo.redo.is_empty()
+    }
+
+    /// Take back the last edit. Works across saves and reverts.
+    pub fn undo(&mut self) {
+        if let Some(earlier) = self.undo.undo.pop() {
+            let undone = std::mem::replace(&mut self.undo.current, earlier.clone());
+            self.undo.redo.push(undone);
+            self.rewind(earlier);
+        }
+    }
+
+    /// Repeat the last undone edit.
+    pub fn redo(&mut self) {
+        if let Some(later) = self.undo.redo.pop() {
+            let before = std::mem::replace(&mut self.undo.current, later.clone());
+            self.undo.undo.push(before);
+            self.rewind(later);
+        }
+    }
+
+    fn rewind(&mut self, checkpoint: AnySave) {
+        self.undo.recorded = false;
+        self.editor.rewind(checkpoint);
+        self.derive();
+    }
+
+    /// The fields that differ from the file on disk, by name. Checksums
+    /// follow from the other edits and are left out.
+    pub fn changed_fields(&self) -> Vec<String> {
+        let mut fields: Vec<String> = Vec::new();
+        for range in &self.changed {
+            let labels = crate::history::spans::labels_for(self.editor.field_spans(), range);
+            if labels.is_empty() && !fields.iter().any(|f| f == "Other data") {
+                fields.push("Other data".to_owned());
+            }
+            for label in labels {
+                if !label.ends_with("checksum") && !fields.contains(&label) {
+                    fields.push(label);
+                }
+            }
+        }
+        fields
+    }
+
     fn refresh(&mut self) {
+        let before = std::mem::take(&mut self.serialized);
+        self.derive();
+        if self.serialized != before {
+            self.undo.record(self.editor.checkpoint());
+        }
+    }
+
+    fn derive(&mut self) {
         self.serialized = self.editor.save().to_bytes();
         self.changed = changed_ranges(&self.original, &self.serialized);
         self.dirty = !self.changed.is_empty();
@@ -201,6 +313,133 @@ mod tests {
         doc.end_frame();
         assert_eq!(doc.serialized(), doc.editor.save().to_bytes().as_slice());
         assert_ne!(doc.serialized(), doc.original.as_slice());
+    }
+
+    fn set_id(doc: &mut Doc, id: u16) {
+        gen1_save(doc).set_player_id(id);
+        doc.touch();
+        doc.end_frame();
+    }
+
+    fn id(doc: &mut Doc) -> u16 {
+        gen1_save(doc).player_id()
+    }
+
+    #[test]
+    fn undo_and_redo_step_through_edits() {
+        let mut doc = empty_doc();
+        assert!(!doc.can_undo() && !doc.can_redo());
+        set_id(&mut doc, 1);
+        set_id(&mut doc, 2);
+        doc.undo();
+        assert_eq!(id(&mut doc), 1);
+        assert!(doc.dirty);
+        doc.undo();
+        assert_eq!(id(&mut doc), 0);
+        assert!(!doc.dirty, "back at the file as opened");
+        assert_eq!(doc.serialized(), doc.original);
+        assert!(!doc.can_undo());
+        doc.redo();
+        doc.redo();
+        assert_eq!(id(&mut doc), 2);
+        assert!(!doc.can_redo());
+
+        // A new edit after an undo drops what was undone.
+        doc.undo();
+        set_id(&mut doc, 3);
+        assert!(!doc.can_redo());
+        doc.undo();
+        assert_eq!(id(&mut doc), 1);
+    }
+
+    #[test]
+    fn one_drag_is_one_undo_step() {
+        let mut doc = empty_doc();
+        let widget = Some(egui::Id::unique("slider"));
+        set_id(&mut doc, 1);
+        for value in 2..10 {
+            doc.track_interaction(widget);
+            set_id(&mut doc, value);
+        }
+        // Released, then dragged again: a second step.
+        doc.track_interaction(None);
+        doc.track_interaction(widget);
+        set_id(&mut doc, 20);
+        doc.undo();
+        assert_eq!(id(&mut doc), 9);
+        doc.undo();
+        assert_eq!(id(&mut doc), 1);
+    }
+
+    #[test]
+    fn undo_reaches_across_save_and_revert() {
+        let mut doc = empty_doc();
+        set_id(&mut doc, 1);
+        doc.mark_saved();
+        assert!(!doc.dirty);
+        set_id(&mut doc, 2);
+        doc.revert();
+        assert_eq!(id(&mut doc), 1);
+        doc.undo();
+        assert_eq!(id(&mut doc), 2, "a revert can be undone");
+        doc.undo();
+        doc.undo();
+        assert_eq!(id(&mut doc), 0);
+        assert!(doc.dirty, "differs from the file as saved");
+    }
+
+    #[test]
+    fn a_touch_without_a_change_is_no_undo_step() {
+        let mut doc = empty_doc();
+        doc.touch();
+        doc.end_frame();
+        assert!(!doc.can_undo());
+    }
+
+    #[test]
+    fn undo_keeps_a_pinned_checksum_pinned() {
+        let mut doc = empty_doc();
+        gen1_save(&mut doc).set_checksum_override(pksave::gen1::checksum::Region::Main, 0x12);
+        doc.touch();
+        doc.end_frame();
+        set_id(&mut doc, 1);
+        doc.undo();
+        set_id(&mut doc, 2);
+        let at = pksave::gen1::offsets::MAIN_CHECKSUM;
+        assert_eq!(doc.serialized()[at], 0x12);
+    }
+
+    #[test]
+    fn undo_history_is_bounded() {
+        let mut doc = empty_doc();
+        for i in 1..=(UNDO_LIMIT as u16 + 10) {
+            set_id(&mut doc, i);
+        }
+        assert_eq!(doc.undo.undo.len(), UNDO_LIMIT);
+    }
+
+    #[test]
+    fn changed_fields_names_edits_but_not_checksums() {
+        let mut doc = empty_doc();
+        assert!(doc.changed_fields().is_empty());
+        gen1_save(&mut doc).set_money(500).expect("in range");
+        set_id(&mut doc, 7);
+        assert_eq!(doc.changed_fields(), ["Money", "Trainer ID"]);
+    }
+
+    #[test]
+    fn every_quick_action_is_one_undoable_edit() {
+        let mut doc = empty_doc();
+        for index in 0..doc.editor.quick_actions().len() {
+            let before = doc.serialized().to_vec();
+            doc.editor.run_quick_action(index);
+            assert!(doc.end_frame());
+            if doc.serialized() != before {
+                doc.undo();
+            }
+            assert_eq!(doc.serialized(), before);
+            assert!(!doc.can_undo());
+        }
     }
 
     #[test]

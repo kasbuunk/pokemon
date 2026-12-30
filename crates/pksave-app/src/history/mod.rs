@@ -244,8 +244,9 @@ pub trait HistoryStore {
     fn import_legacy(&mut self);
 }
 
-/// History settings (in-memory for v1; defaults per issue #9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// History settings (defaults per issue #9), kept between sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct HistorySettings {
     /// Record a version on every save (default on).
     pub enabled: bool,

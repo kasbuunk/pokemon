@@ -40,28 +40,28 @@ pub fn species_label(internal: u8) -> String {
     }
 }
 
-/// Species picker over the 151 real Pokémon in dex order. Returns the
-/// newly selected *internal* index, if changed.
+/// Searchable species picker over the 151 real Pokémon in dex order.
+/// Returns the newly selected *internal* index, if changed.
 pub fn species_combo(
     ui: &mut egui::Ui,
     id_salt: impl egui::AsIdSalt,
     current_internal: u8,
 ) -> Option<u8> {
-    let mut picked = None;
-    egui::ComboBox::from_id_salt(ui.scope_id().with(id_salt))
-        .selected_text(species_label(current_internal))
-        .width(170.0)
-        .show_ui(ui, |ui| {
-            for dex in 1..=151u8 {
-                let internal = DEX_TO_INDEX[usize::from(dex)];
-                let selected = internal == current_internal;
-                let label = format!("#{dex:03} {}", SPECIES_NAMES[usize::from(dex)]);
-                if ui.selectable_label(selected, label).clicked() && !selected {
-                    picked = Some(internal);
-                }
-            }
-        });
-    picked
+    let options: Vec<(u16, String)> = (1..=151u8)
+        .map(|dex| {
+            let internal = DEX_TO_INDEX[usize::from(dex)];
+            (u16::from(internal), species_label(internal))
+        })
+        .collect();
+    search_combo(ui, id_salt, &species_label(current_internal), &options)
+        .map(|internal| internal as u8)
+        .filter(|&internal| internal != current_internal)
+}
+
+/// A type's name on its color.
+pub fn type_chip(ui: &mut egui::Ui, type_id: u8) -> egui::Response {
+    let name = type_label(type_id);
+    crate::theme::chip(ui, name, crate::theme::type_color(name))
 }
 
 /// All valid item ids with display labels, for [`search_combo`].

@@ -17,6 +17,7 @@ mod io;
 mod screens;
 #[cfg(not(target_arch = "wasm32"))]
 mod sdcard;
+mod theme;
 mod widgets;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,8 +26,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 740.0])
-            .with_min_inner_size([900.0, 600.0])
-            .with_title("Pokémon SRM Editor — Gen 1 save editor"),
+            .with_min_inner_size([480.0, 480.0])
+            .with_title("Pokémon SRM Editor"),
         ..Default::default()
     };
     // The app id stays "pksave" on purpose: it is invisible to users
@@ -36,7 +37,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "pksave",
         options,
-        Box::new(|_cc| Ok(Box::new(app::App::new()))),
+        Box::new(|cc| Ok(Box::new(app::App::with_settings(cc.storage)))),
     )
 }
 
@@ -45,7 +46,7 @@ fn main() {
     use eframe::wasm_bindgen::JsCast as _;
 
     console_error_panic_hook::set_once();
-    eframe::WebLogger::init(log::LevelFilter::Debug).ok();
+    eframe::WebLogger::init(log::LevelFilter::Warn).ok();
     register_beforeunload_guard();
 
     let web_options = eframe::WebOptions::default();
@@ -63,7 +64,7 @@ fn main() {
             .start(
                 canvas,
                 web_options,
-                Box::new(|_cc| Ok(Box::new(app::App::new()))),
+                Box::new(|cc| Ok(Box::new(app::App::with_settings(cc.storage)))),
             )
             .await;
 
