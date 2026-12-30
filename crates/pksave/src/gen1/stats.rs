@@ -97,6 +97,14 @@ pub fn compose_pp(current: u8, ups: u8) -> u8 {
     (ups & 0x3) << 6 | (current & 0x3F)
 }
 
+/// Maximum PP of a move with `base` PP after `ups` PP Ups: each adds a
+/// fifth of the base, at most 7 (`AddBonusPP`), so that 40 PP moves stop
+/// at 61 and the result always fits the 6-bit field.
+pub fn max_pp(base: u8, ups: u8) -> u8 {
+    base.saturating_add((base / 5).min(7) * ups.min(3))
+        .min(0x3F)
+}
+
 /// `GrowthRateTable` rows from pokered `data/growth_rates.asm`, as
 /// `(num, den, quad, lin, sub)` in
 /// `exp(n) = floor(n^3 * num / den) + quad*n^2 + lin*n - sub`.
