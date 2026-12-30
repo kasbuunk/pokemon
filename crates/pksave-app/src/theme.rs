@@ -356,7 +356,8 @@ mod tests {
 
     #[test]
     fn chip_text_is_readable_on_every_type_color() {
-        for name in pksave::gen1::data::TYPE_NAMES {
+        let gen1 = pksave::gen1::data::TYPE_NAMES;
+        for name in gen1.iter().chain(&pksave::gen2::data::TYPE_NAMES) {
             let fill = type_color(name);
             let ratio = contrast(text_on(fill), fill);
             assert!(ratio >= 4.5, "{name}: {ratio:.2}");

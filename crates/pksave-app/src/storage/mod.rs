@@ -297,12 +297,13 @@ fn party_strip(
     slots.extend((0..doc.slots().daycare_places()).map(SlotId::Daycare));
     let per_row = if two_rows { 4 } else { slots.len() };
     let spacing = ui.spacing().item_spacing.x;
-    // The lower clamp must keep the whole strip inside [`CENTER_MIN_WIDTH`]:
+    // The lower clamp must keep the whole strip (8 cells in Gen 2) inside
+    // [`CENTER_MIN_WIDTH`]:
     // a strip wider than the column expands this `Ui`'s layout width, so
     // the box grid below lays out under the detail panel and its clipped
     // right columns stop taking clicks and drops (issue #47).
     let slot_w = ((ui.available_width() - spacing * (per_row - 1) as f32) / per_row as f32)
-        .clamp(40.0, 190.0);
+        .clamp(34.0, 190.0);
     let size = egui::vec2(slot_w, 44.0);
     for row in slots.chunks(per_row) {
         ui.horizontal(|ui| {

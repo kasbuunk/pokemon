@@ -255,7 +255,9 @@ impl Doc {
 /// The Gen 1 save behind a document, for tests that edit fields.
 #[cfg(test)]
 pub fn gen1_save(doc: &mut Doc) -> &mut pksave::gen1::save::SaveFile {
-    let Editor::Gen1(editor) = &mut doc.editor;
+    let Editor::Gen1(editor) = &mut doc.editor else {
+        panic!("a Gen 1 save");
+    };
     &mut editor.doc.save
 }
 
@@ -274,7 +276,9 @@ mod tests {
     #[test]
     fn a_screen_edit_reaches_the_document() {
         let mut doc = empty_doc();
-        let Editor::Gen1(editor) = &mut doc.editor;
+        let Editor::Gen1(editor) = &mut doc.editor else {
+            panic!("a Gen 1 save");
+        };
         editor.doc.save.set_player_id(0x1234);
         editor.doc.touch();
         assert!(doc.end_frame());

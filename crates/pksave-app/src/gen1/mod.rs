@@ -115,8 +115,9 @@ impl GameEditor for Gen1Editor {
     }
 
     fn rewind(&mut self, checkpoint: AnySave) {
-        let AnySave::Gen1(save) = checkpoint;
-        self.doc.save = save;
+        if let AnySave::Gen1(save) = checkpoint {
+            self.doc.save = save;
+        }
     }
 
     fn quick_actions(&self) -> &'static [QuickAction] {

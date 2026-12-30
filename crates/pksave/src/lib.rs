@@ -24,7 +24,7 @@ pub mod gen1;
 pub mod gen2;
 mod save_game;
 
-pub use any::{recognize_unsupported, AnySave, Game};
+pub use any::{AnySave, Game};
 pub use save_game::{changed_ranges, LoadError, RawOffsetError, SaveGame, SaveSummary};
 
 #[doc(hidden)]

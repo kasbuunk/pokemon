@@ -1,7 +1,7 @@
 //! OnionOS/Miyoo SD-card save discovery (native only).
 //!
 //! When a Miyoo Mini (Plus) SD card is inserted, a background poller
-//! notices the new mount, scans it for Gen 1 Gambatte battery saves and
+//! notices the new mount, scans it for Gambatte battery saves and
 //! offers them to the UI. The scanning core ([`scan_volume`]) and the
 //! poller's diff logic ([`RootTracker`]) are pure functions over the
 //! filesystem so they can be unit-tested against fake card trees in
@@ -30,18 +30,18 @@ use std::time::Duration;
 
 use pksave::{AnySave, SaveSummary};
 
-/// The libretro core directory holding Gen 1 battery saves — literally
+/// The libretro core directory holding Game Boy battery saves — literally
 /// `Gambatte`, capital G (other cores' dirs, e.g. `gpSP`, are ignored).
 const GAMBATTE_DIR: &str = "Gambatte";
 
-/// Exact size in bytes of an on-card Gen 1 Gambatte battery save.
+/// Exact size in bytes of an on-card Gambatte battery save.
 ///
 /// Deliberately stricter than `SaveFile::from_bytes` (which tolerates
 /// ≥ 32 KiB to accept emulator padding and RTC footers): Gambatte writes
-/// Gen 1 `.srm` files as raw 32 KiB SRAM dumps with no header or sidecar,
-/// so anything else in the core dir (Gen 2 saves with RTC footers, GBA
-/// saves, junk) is *not* a Gen 1 card save and is rejected outright.
-pub const GEN1_SRM_SIZE: u64 = 32_768;
+/// `.srm` files as raw 32 KiB SRAM dumps without a header (a Gen 2 game's
+/// clock goes to a separate `.rtc` file), so anything else in the core
+/// dir is not one of these games' saves and is rejected outright.
+pub const SRM_SIZE: u64 = 32_768;
 
 /// How often the background poller re-enumerates candidate mount roots.
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
@@ -81,7 +81,7 @@ pub struct DiscoveredSave {
     pub shadowing_state: Option<PathBuf>,
 }
 
-/// An OnionOS/Miyoo SD card and the Gen 1 saves found on it.
+/// An OnionOS/Miyoo SD card and the Pokémon saves found on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OnionCard {
     /// Mount root of the card.
@@ -113,10 +113,10 @@ pub fn is_onion_card(root: &Path) -> bool {
 }
 
 /// Scan a mounted volume. Returns `None` if the markers say it is not an
-/// OnionOS/Miyoo card; otherwise the card with every discovered Gen 1
+/// OnionOS/Miyoo card; otherwise the card with every discovered
 /// save (possibly zero).
 ///
-/// A file is listed only if it is exactly [`GEN1_SRM_SIZE`] bytes. It
+/// A file is listed only if it is exactly [`SRM_SIZE`] bytes. It
 /// gets a [`SavePreview`] only if it parses with checksums
 /// valid-or-repairable: the *main* data checksum must match (stale
 /// per-box/bank checksums are common on real saves and always
@@ -182,7 +182,7 @@ fn sorted_children(dir: &Path) -> Vec<PathBuf> {
     children
 }
 
-/// Scan one core save dir for Gen 1 `.srm` files, pairing each with a
+/// Scan one core save dir for `.srm` files, pairing each with a
 /// shadowing state from the sibling states dir.
 fn collect_saves(
     saves_dir: &Path,
@@ -202,12 +202,12 @@ fn collect_saves(
         let Some(rom_name) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
             continue;
         };
-        // Gen 1 gate: exactly 32 KiB (see GEN1_SRM_SIZE) — wrong-size
-        // files are not Gen 1 card saves and are rejected outright.
+        // Size gate: exactly 32 KiB (see SRM_SIZE) — wrong-size
+        // files are not saves of these games and are rejected outright.
         let Ok(metadata) = std::fs::metadata(&path) else {
             continue;
         };
-        if metadata.len() != GEN1_SRM_SIZE {
+        if metadata.len() != SRM_SIZE {
             continue;
         }
         let (preview, diagnostic) = match std::fs::read(&path) {
@@ -617,7 +617,7 @@ mod tests {
         make_onion_markers(vol.path());
         let dir = mkdirs(vol.path(), "Saves/CurrentProfile/saves/Gambatte");
         write_file(&dir, "RED.srm", &valid_save_bytes());
-        assert_eq!(valid_save_bytes().len() as u64, GEN1_SRM_SIZE);
+        assert_eq!(valid_save_bytes().len() as u64, SRM_SIZE);
 
         let card = scan_volume(vol.path()).expect("is a card");
         assert_eq!(card.saves.len(), 1);
@@ -631,7 +631,7 @@ mod tests {
         make_onion_markers(vol.path());
         let dir = mkdirs(vol.path(), "Saves/CurrentProfile/saves/Gambatte");
         // Right size, but a zeroed image has an invalid main checksum.
-        write_file(&dir, "CORRUPT.srm", &[0u8; GEN1_SRM_SIZE as usize]);
+        write_file(&dir, "CORRUPT.srm", &[0u8; SRM_SIZE as usize]);
 
         let card = scan_volume(vol.path()).expect("is a card");
         assert_eq!(card.saves.len(), 1);
