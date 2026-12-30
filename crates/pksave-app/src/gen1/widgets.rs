@@ -40,6 +40,14 @@ pub fn species_label(internal: u8) -> String {
     }
 }
 
+/// [`species_label`] without the number, for tight places.
+pub fn species_name(internal: u8) -> &'static str {
+    match INDEX_TO_DEX[usize::from(internal)] {
+        0 => "glitch",
+        dex => SPECIES_NAMES[usize::from(dex)],
+    }
+}
+
 /// Searchable species picker over the 151 real Pokémon in dex order.
 /// Returns the newly selected *internal* index, if changed.
 pub fn species_combo(

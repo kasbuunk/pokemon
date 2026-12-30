@@ -8,6 +8,7 @@ use egui_kittest::Harness;
 use pksave::gen1::save::GameVariant;
 
 use super::*;
+use crate::storage::CENTER_MIN_WIDTH;
 
 /// Panel ids are scoped to the `Ui` that hosts them, so note which one
 /// that was for [`panel_state`].

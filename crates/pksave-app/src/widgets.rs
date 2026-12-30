@@ -169,6 +169,12 @@ pub fn search_combo(
     picked
 }
 
+/// Add a `DragValue` that leaves a value outside its range alone until
+/// the user changes it: looking at a damaged save must not edit it.
+fn stepper(ui: &mut egui::Ui, drag: egui::DragValue<'_>) -> bool {
+    ui.add(drag.clamp_existing_to_range(false)).changed()
+}
+
 /// A `DragValue` over a `u8` with a closed range. Returns `true` when
 /// the value changed.
 pub fn byte_stepper(
@@ -176,7 +182,7 @@ pub fn byte_stepper(
     value: &mut u8,
     range: std::ops::RangeInclusive<u8>,
 ) -> bool {
-    ui.add(egui::DragValue::new(value).range(range)).changed()
+    stepper(ui, egui::DragValue::new(value).range(range))
 }
 
 /// A `DragValue` over a `u16`. Returns `true` when the value changed.
@@ -185,7 +191,7 @@ pub fn word_stepper(
     value: &mut u16,
     range: std::ops::RangeInclusive<u16>,
 ) -> bool {
-    ui.add(egui::DragValue::new(value).range(range)).changed()
+    stepper(ui, egui::DragValue::new(value).range(range))
 }
 
 /// BCD money/coins editor: a clamped `DragValue` in decimal. Returns the

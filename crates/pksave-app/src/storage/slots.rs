@@ -3,18 +3,19 @@
 //! context menu. Drawing is manual (painter) so every cell has the
 //! exact size the grid math hands it.
 
-use pksave::gen1::offsets;
-
 use super::transfer::{self, DropTarget};
-use crate::gen1::widgets;
-use crate::gen1::Gen1Doc;
+use super::{Storage, BOX_CAPACITY, PARTY_CAPACITY};
 
 /// Identity of one storage slot.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SlotId {
     Party(usize),
-    Box { box_n: usize, index: usize },
-    Daycare,
+    Box {
+        box_n: usize,
+        index: usize,
+    },
+    /// One of the daycare places; Gen 1 has one, Gen 2 two.
+    Daycare(usize),
 }
 
 /// The type-keyed egui drag-and-drop payload: which slot the drag
@@ -25,8 +26,11 @@ pub struct MonDragPayload(pub SlotId);
 /// Everything a cell shows, copied out so drawing borrows nothing.
 pub struct SlotInfo {
     pub nickname: String,
-    pub species: u8,
-    pub types: (u8, u8),
+    pub species: &'static str,
+    /// Type names, twice the same for a single type.
+    pub types: (&'static str, &'static str),
+    /// Short extras after the species, such as gender and shininess.
+    pub marks: String,
     pub level: u8,
     /// The level byte disagrees with experience (W-LEVEL-EXP-MISMATCH):
     /// the game will use `level_from_exp` instead.
@@ -61,6 +65,7 @@ fn draw_cell(
     size: egui::Vec2,
     info: Option<&SlotInfo>,
     caption: &str,
+    in_daycare: bool,
     selected: bool,
 ) -> egui::Response {
     // On a touch screen a drag scrolls the page; the buttons and the
@@ -106,8 +111,8 @@ fn draw_cell(
                 egui::vec2(3.0, rect.height() - 8.0),
             );
             let (top, bottom) = stripe.split_top_bottom_at_fraction(0.5);
-            for (half, type_id) in [(top, info.types.0), (bottom, info.types.1)] {
-                let color = crate::theme::type_color(widgets::type_label(type_id));
+            for (half, type_name) in [(top, info.types.0), (bottom, info.types.1)] {
+                let color = crate::theme::type_color(type_name);
                 painter.rect_filled(half, 0.0, color);
             }
             inner.min.x += 6.0;
@@ -129,14 +134,10 @@ fn draw_cell(
                 None => format!("Lv.{}", info.level),
             };
             // A filled daycare says so; elsewhere the place is obvious.
-            let second_line_name = if caption == "Daycare" {
-                "Daycare".to_owned()
-            } else {
-                short_species(info.species)
-            };
+            let place = if in_daycare { caption } else { info.species };
             let line2 = truncated(
                 ui,
-                &format!("{level} {}", second_line_name),
+                &format!("{level} {}{place}", info.marks),
                 inner.width(),
                 egui::TextStyle::Small,
             );
@@ -168,15 +169,6 @@ fn draw_cell(
     response
 }
 
-/// Species label without the `#NNN ` dex prefix, for the tight cells.
-fn short_species(internal: u8) -> String {
-    let label = widgets::species_label(internal);
-    match label.split_once(' ') {
-        Some((dex, name)) if dex.starts_with('#') => name.to_owned(),
-        _ => label,
-    }
-}
-
 /// Elide `text` with `…` to fit `width` in the given style.
 fn truncated(ui: &egui::Ui, text: &str, width: f32, style: egui::TextStyle) -> String {
     let font = style.resolve(ui.style());
@@ -206,7 +198,7 @@ fn truncated(ui: &egui::Ui, text: &str, width: f32, style: egui::TextStyle) -> S
 #[allow(clippy::too_many_arguments)]
 pub fn slot_cell(
     ui: &mut egui::Ui,
-    doc: &Gen1Doc,
+    doc: &dyn Storage,
     slot: SlotId,
     size: egui::Vec2,
     info: Option<SlotInfo>,
@@ -218,14 +210,14 @@ pub fn slot_cell(
         match slot {
             SlotId::Party(i) => (0usize, 0usize, i),
             SlotId::Box { box_n, index } => (1, box_n, index),
-            SlotId::Daycare => (2, 0, 0),
+            SlotId::Daycare(k) => (2, 0, k),
         },
     ));
 
     let caption = match slot {
         SlotId::Party(i) => (i + 1).to_string(),
         SlotId::Box { index, .. } => (index + 1).to_string(),
-        SlotId::Daycare => "Daycare".to_owned(),
+        SlotId::Daycare(k) => doc.daycare_name(k).to_owned(),
     };
 
     let response = draw_cell(
@@ -233,6 +225,7 @@ pub fn slot_cell(
         size,
         info.as_ref(),
         &caption,
+        matches!(slot, SlotId::Daycare(_)),
         info.is_some() && *selected == Some(slot),
     );
 
@@ -240,7 +233,7 @@ pub fn slot_cell(
     let place = match slot {
         SlotId::Party(i) => format!("party slot {}", i + 1),
         SlotId::Box { box_n, index } => format!("box {} slot {}", box_n + 1, index + 1),
-        SlotId::Daycare => "daycare".to_owned(),
+        SlotId::Daycare(k) => doc.daycare_name(k).to_lowercase(),
     };
     let label = match &info {
         Some(info) => format!("{}, {place}", info.nickname),
@@ -303,12 +296,12 @@ fn drag_preview(ui: &egui::Ui, id: egui::Id, size: egui::Vec2, info: &SlotInfo) 
 pub fn handle_drop_target(
     ui: &egui::Ui,
     response: &egui::Response,
-    doc: &Gen1Doc,
+    doc: &dyn Storage,
     target: DropTarget,
     queued: &mut Vec<Action>,
 ) {
     if let Some(payload) = response.dnd_hover_payload::<MonDragPayload>() {
-        match transfer::validate_drop(&doc.save, payload.0, target) {
+        match transfer::validate_drop(doc.slots(), payload.0, target) {
             Ok(_) => {
                 ui.painter().rect_stroke(
                     response.rect,
@@ -330,7 +323,7 @@ pub fn handle_drop_target(
 /// Right-click actions for an occupied slot.
 fn context_menu(
     ui: &mut egui::Ui,
-    doc: &Gen1Doc,
+    doc: &dyn Storage,
     slot: SlotId,
     selected: &mut Option<SlotId>,
     queued: &mut Vec<Action>,
@@ -339,31 +332,17 @@ fn context_menu(
         *selected = Some(slot);
         ui.close();
     }
-    let party_full = doc.save.party().len() >= offsets::PARTY_CAPACITY;
+    let party_full = doc.slots().party_len() >= PARTY_CAPACITY;
     match slot {
         SlotId::Party(_) => {
-            ui.menu_button("Move to box", |ui| {
-                for n in 0..offsets::NUM_BOXES {
-                    let full = doc.save.box_(n).len() >= offsets::MONS_PER_BOX;
-                    let star = if doc.save.box_is_live(n) { " ★" } else { "" };
-                    if ui
-                        .add_enabled(!full, egui::Button::new(format!("Box {}{star}", n + 1)))
-                        .clicked()
-                    {
-                        queued.push(Action::Transfer(slot, DropTarget::BoxTab(n)));
-                        ui.close();
-                    }
+            box_menu(ui, doc, slot, None, queued);
+            for k in 0..doc.slots().daycare_places() {
+                let label = format!("Move to {}", doc.daycare_name(k).to_lowercase());
+                let free = !doc.slots().daycare_occupied(k);
+                if ui.add_enabled(free, egui::Button::new(label)).clicked() {
+                    queued.push(Action::Transfer(slot, DropTarget::Slot(SlotId::Daycare(k))));
+                    ui.close();
                 }
-            });
-            if ui
-                .add_enabled(
-                    doc.save.daycare().is_none(),
-                    egui::Button::new("Move to daycare"),
-                )
-                .clicked()
-            {
-                queued.push(Action::Transfer(slot, DropTarget::Slot(SlotId::Daycare)));
-                ui.close();
             }
             if ui.button("🗑 Delete").clicked() {
                 queued.push(Action::Delete(slot));
@@ -378,28 +357,13 @@ fn context_menu(
                 queued.push(Action::Transfer(slot, DropTarget::Party));
                 ui.close();
             }
-            ui.menu_button("Move to box", |ui| {
-                for n in 0..offsets::NUM_BOXES {
-                    if n == box_n {
-                        continue;
-                    }
-                    let full = doc.save.box_(n).len() >= offsets::MONS_PER_BOX;
-                    let star = if doc.save.box_is_live(n) { " ★" } else { "" };
-                    if ui
-                        .add_enabled(!full, egui::Button::new(format!("Box {}{star}", n + 1)))
-                        .clicked()
-                    {
-                        queued.push(Action::Transfer(slot, DropTarget::BoxTab(n)));
-                        ui.close();
-                    }
-                }
-            });
+            box_menu(ui, doc, slot, Some(box_n), queued);
             if ui.button("🗑 Delete").clicked() {
                 queued.push(Action::Delete(slot));
                 ui.close();
             }
         }
-        SlotId::Daycare => {
+        SlotId::Daycare(_) => {
             if ui
                 .add_enabled(!party_full, egui::Button::new("Take ➡ party"))
                 .clicked()
@@ -413,4 +377,26 @@ fn context_menu(
             }
         }
     }
+}
+
+/// The "Move to box" submenu; `except` is the box it is in already.
+fn box_menu(
+    ui: &mut egui::Ui,
+    doc: &dyn Storage,
+    slot: SlotId,
+    except: Option<usize>,
+    queued: &mut Vec<Action>,
+) {
+    let slots = doc.slots();
+    ui.menu_button("Move to box", |ui| {
+        for n in (0..slots.num_boxes()).filter(|&n| Some(n) != except) {
+            let full = slots.box_len(n) >= BOX_CAPACITY;
+            let star = if n == slots.current_box() { " ★" } else { "" };
+            let label = format!("{}{star}", doc.box_name(n));
+            if ui.add_enabled(!full, egui::Button::new(label)).clicked() {
+                queued.push(Action::Transfer(slot, DropTarget::BoxTab(n)));
+                ui.close();
+            }
+        }
+    });
 }

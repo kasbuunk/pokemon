@@ -17,6 +17,7 @@ mod io;
 mod screens;
 #[cfg(not(target_arch = "wasm32"))]
 mod sdcard;
+mod storage;
 mod theme;
 mod widgets;
 

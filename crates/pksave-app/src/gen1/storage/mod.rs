@@ -1,208 +1,131 @@
-//! The unified Pokémon storage screen: party strip + daycare, box tabs,
-//! a full-height box grid and a resizable detail panel. Pokémon move by
-//! drag-and-drop (party ⇄ box, box ⇄ box, daycare), context menu or the
-//! action-row buttons; all three funnel through the same validated
-//! transfer semantics in [`transfer`].
+//! Gen 1 behind the shared [storage screen](crate::storage).
 
 pub mod detail;
 pub mod editor;
-pub mod slots;
 pub mod transfer;
 #[cfg(test)]
 mod widget_tests;
 
 use pksave::gen1::offsets;
 use pksave::gen1::pokemon::{MonView, PartyMon};
+use pksave::gen1::save::SaveFile;
 use pksave::Diagnostic;
 
 use crate::gen1::widgets;
 use crate::gen1::Gen1Doc;
-use slots::{Action, SlotId, SlotInfo};
-use transfer::DropTarget;
+use crate::storage::slots::{SlotId, SlotInfo};
+use crate::storage::transfer::DropAction;
+pub use crate::storage::{ui, StorageState};
+use crate::storage::{Slots, Storage};
 
-/// How long a refused-drop notice stays visible.
-const NOTICE_SECONDS: f64 = 4.0;
+const _: () = assert!(offsets::PARTY_CAPACITY == crate::storage::PARTY_CAPACITY);
+const _: () = assert!(offsets::MONS_PER_BOX == crate::storage::BOX_CAPACITY);
 
-/// The center column (party strip + box grid) never gets squeezed below
-/// this by the detail panel; the panel's width range is derived from it
-/// every frame, so window shrinking takes space from the panel first.
-const CENTER_MIN_WIDTH: f32 = 380.0;
-/// Below this the side-by-side detail panel stops being useful; when
-/// even that doesn't fit next to [`CENTER_MIN_WIDTH`], the detail
-/// stacks under the grid instead.
-const DETAIL_MIN_WIDTH: f32 = 240.0;
-/// Preferred detail-panel width when there is room for it.
-const DETAIL_DEFAULT_WIDTH: f32 = 460.0;
-/// Below this center-column height or width the chrome compacts (numbered
-/// box tabs on one row, tighter grid floor) so the whole column — action
-/// row included — fits the viewport without scrolling (issue #43).
-const COMPACT_MAX_HEIGHT: f32 = 430.0;
-const COMPACT_MAX_WIDTH: f32 = 480.0;
-/// Below this width the party takes two rows, so names stay readable, if
-/// the column is at least this high.
-const TWO_ROW_PARTY_MAX_WIDTH: f32 = 620.0;
-const TWO_ROW_PARTY_MIN_HEIGHT: f32 = 540.0;
-/// Height of the box grid when the screen scrolls as one page.
-const STACKED_GRID_HEIGHT: f32 = 250.0;
+impl Slots for SaveFile {
+    fn num_boxes(&self) -> usize {
+        offsets::NUM_BOXES
+    }
 
-pub struct StorageState {
-    pub selected: Option<SlotId>,
-    /// The viewed box.
-    pub tab: usize,
-    /// Internal species index picked in the "add" row.
-    pub add_species: u8,
-    /// A transient refusal/notice banner: message + expiry time.
-    pub notice: Option<(String, f64)>,
-}
+    fn party_len(&self) -> usize {
+        self.party().len()
+    }
 
-impl Default for StorageState {
-    fn default() -> Self {
-        StorageState {
-            selected: None,
-            tab: 0,
-            add_species: 0x99, // Bulbasaur
-            notice: None,
-        }
+    fn box_len(&self, n: usize) -> usize {
+        self.box_(n).len()
+    }
+
+    fn current_box(&self) -> usize {
+        usize::from(self.current_box_number())
+    }
+
+    fn daycare_places(&self) -> usize {
+        1
+    }
+
+    fn daycare_occupied(&self, _k: usize) -> bool {
+        self.daycare().is_some()
     }
 }
 
-pub fn ui(
-    ui: &mut egui::Ui,
-    doc: &mut Gen1Doc,
-    state: &mut StorageState,
-    diagnostics: &[Diagnostic],
-) {
-    state.tab = state.tab.min(offsets::NUM_BOXES - 1);
-    clamp_selection(doc, state);
+impl Storage for Gen1Doc {
+    fn slots(&self) -> &dyn Slots {
+        &self.save
+    }
 
-    let mut queued: Vec<Action> = Vec::new();
+    fn slot_info(&self, slot: SlotId) -> Option<SlotInfo> {
+        slot_info(self, slot)
+    }
 
-    // ---- detail editor (the screen's one scroll container): beside the
-    // grid when it fits, stacked under it at very narrow viewports ----
-    let mut touched = false;
-    let mut synced = false;
-    let mut touched_boxes: Vec<usize> = Vec::new();
-    let selected = state.selected;
-    let mut detail_contents = |ui: &mut egui::Ui, doc: &mut Gen1Doc| {
-        if detail::ui(ui, doc, selected) {
-            touched = true;
-            if let Some(SlotId::Box { box_n, .. }) = selected {
-                touched_boxes.push(box_n);
+    fn current_box_note(&self) -> &'static str {
+        "This is the current box: edits go to the live working copy, exactly as the game \
+         reads it."
+    }
+
+    fn default_species(&self) -> u8 {
+        0x99 // Bulbasaur
+    }
+
+    fn species_combo(&self, ui: &mut egui::Ui, current: u8) -> Option<u8> {
+        widgets::species_combo(ui, "add_species", current)
+    }
+
+    fn add_hint(&self) -> &'static str {
+        "Add at level 5 with zero DVs and no moves — set moves in the editor"
+    }
+
+    fn notes(&mut self, ui: &mut egui::Ui, tab: usize, diagnostics: &[Diagnostic]) -> bool {
+        notes(self, ui, tab, diagnostics)
+    }
+
+    fn detail(&mut self, ui: &mut egui::Ui, slot: SlotId) -> bool {
+        detail::ui(ui, self, slot)
+    }
+
+    fn perform(&mut self, action: DropAction) -> Result<Option<SlotId>, String> {
+        transfer::perform_drop(&mut self.save, action)
+    }
+
+    fn delete(&mut self, slot: SlotId) -> bool {
+        if self.slot_info(slot).is_none() {
+            return false;
+        }
+        match slot {
+            SlotId::Party(i) => self.save.party_mut().remove(i),
+            SlotId::Box { box_n, index } => self.save.box_mut(box_n).remove(index),
+            SlotId::Daycare(_) => {
+                let _ = self.save.set_daycare(None);
             }
         }
-    };
-    let avail = ui.available_width();
-    if avail < CENTER_MIN_WIDTH + DETAIL_MIN_WIDTH {
-        // One page: the storage, then the selected Pokémon under it.
-        egui::ScrollArea::vertical()
-            .id_salt("storage_stacked")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                storage(
-                    ui,
-                    doc,
-                    state,
-                    diagnostics,
-                    &mut queued,
-                    &mut synced,
-                    Some(STACKED_GRID_HEIGHT),
-                );
-                ui.add_space(8.0);
-                detail_contents(ui, doc);
-            });
-    } else {
-        let max_w = avail - CENTER_MIN_WIDTH;
-        egui::Panel::right("storage_detail")
-            .resizable(true)
-            .min_size(DETAIL_MIN_WIDTH.min(max_w))
-            .max_size(max_w)
-            .default_size(DETAIL_DEFAULT_WIDTH.min(max_w))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("storage_detail_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| detail_contents(ui, doc));
-            });
-        egui::CentralPanel::default().show(ui, |ui| {
-            storage(ui, doc, state, diagnostics, &mut queued, &mut synced, None);
-        });
-    }
-    touched |= synced;
-
-    // ---- apply queued mutations after everything is drawn ----
-    for action in queued {
-        apply_action(doc, state, action, &mut touched, &mut touched_boxes);
+        true
     }
 
-    if touched {
-        // A UI-initiated mutation of the current box changed the live
-        // working copy: flush it to its bank slot right away (as an
-        // in-game box switch would), so the app never raises
-        // W-BOX-STALE about its own action. Files that were already
-        // stale on load keep their warning (and the manual sync button)
-        // until this box is edited or synced.
-        if touched_boxes.iter().any(|&n| doc.save.box_is_live(n)) {
-            doc.save.sync_current_box_to_bank();
+    fn add(&mut self, species: u8, box_n: Option<usize>) -> Option<SlotId> {
+        match box_n {
+            None => detail::add_mon_to_party(self, species)
+                .then(|| SlotId::Party(self.save.party().len().saturating_sub(1))),
+            Some(box_n) => detail::add_mon_to_box(self, species, box_n).then(|| SlotId::Box {
+                box_n,
+                index: self.save.box_(box_n).len().saturating_sub(1),
+            }),
         }
-        doc.touch();
     }
-}
 
-/// Header, party strip, box tabs, box grid and action row. The grid fills
-/// the available height unless `grid_height` fixes it.
-fn storage(
-    ui: &mut egui::Ui,
-    doc: &mut Gen1Doc,
-    state: &mut StorageState,
-    diagnostics: &[Diagnostic],
-    queued: &mut Vec<Action>,
-    touched: &mut bool,
-    grid_height: Option<f32>,
-) {
-    let compact = ui.available_width() < COMPACT_MAX_WIDTH
-        || (grid_height.is_none() && ui.available_height() < COMPACT_MAX_HEIGHT);
-    let roomy = grid_height.is_some() || ui.available_height() >= TWO_ROW_PARTY_MIN_HEIGHT;
-    let two_rows = roomy && ui.available_width() < TWO_ROW_PARTY_MAX_WIDTH;
-    header(ui, doc, state, diagnostics, touched);
-    ui.add_space(6.0);
-    party_strip(ui, doc, state, queued, two_rows);
-    ui.add_space(8.0);
-    box_tabs(ui, doc, state, queued, compact);
-    ui.add_space(4.0);
-
-    let grid_height = grid_height.unwrap_or_else(|| {
-        // Reserve room for the action row below the grid.
-        let action_row_reserve = 72.0;
-        (ui.available_height() - action_row_reserve).max(120.0)
-    });
-    box_grid(ui, doc, state, grid_height, queued);
-    ui.add_space(6.0);
-    action_row(ui, doc, state, queued);
-}
-
-/// Drop a selection that no longer points at an occupied slot.
-fn clamp_selection(doc: &Gen1Doc, state: &mut StorageState) {
-    let valid = match state.selected {
-        Some(SlotId::Party(i)) => i < doc.save.party().len(),
-        Some(SlotId::Box { box_n, index }) => {
-            box_n < offsets::NUM_BOXES && index < doc.save.box_(box_n).len()
+    fn finish(&mut self, touched_boxes: &[usize]) {
+        // An edit of the current box changed the live working copy: flush
+        // it to its bank slot right away (as an in-game box switch would),
+        // so the app never raises W-BOX-STALE about its own action. Files
+        // that were already stale on load keep their warning (and the
+        // manual sync button) until this box is edited or synced.
+        if touched_boxes.iter().any(|&n| self.save.box_is_live(n)) {
+            self.save.sync_current_box_to_bank();
         }
-        Some(SlotId::Daycare) => doc.save.daycare().is_some(),
-        None => false,
-    };
-    if !valid {
-        state.selected = None;
+        self.touch();
     }
 }
 
-fn header(
-    ui: &mut egui::Ui,
-    doc: &mut Gen1Doc,
-    state: &mut StorageState,
-    diagnostics: &[Diagnostic],
-    touched: &mut bool,
-) {
-    ui.heading(egui::RichText::new("Pokémon").strong());
+/// Warnings about the state of the boxes.
+fn notes(doc: &mut Gen1Doc, ui: &mut egui::Ui, tab: usize, diagnostics: &[Diagnostic]) -> bool {
+    let mut touched = false;
     if !doc.save.boxes_initialized() {
         ui.colored_label(
             ui.visuals().warn_fg_color,
@@ -210,7 +133,7 @@ fn header(
              (see W-BOX-INIT in Overview).",
         );
     }
-    if doc.save.box_is_live(state.tab) && diagnostics.iter().any(|d| d.code == "W-BOX-STALE") {
+    if doc.save.box_is_live(tab) && diagnostics.iter().any(|d| d.code == "W-BOX-STALE") {
         ui.horizontal(|ui| {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
@@ -224,27 +147,11 @@ fn header(
                 .clicked()
             {
                 doc.save.sync_current_box_to_bank();
-                *touched = true;
+                touched = true;
             }
         });
     }
-    // Transient refused-drop notice. A fresh notice is stored with the
-    // f64::MAX sentinel (the apply step has no clock); stamp its real
-    // expiry on first display.
-    if let Some((message, expires_at)) = &mut state.notice {
-        let now = ui.input(|i| i.time);
-        if *expires_at == f64::MAX {
-            *expires_at = now + NOTICE_SECONDS;
-        }
-        if now < *expires_at {
-            let message = message.clone();
-            ui.colored_label(ui.visuals().warn_fg_color, message);
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(250));
-        } else {
-            state.notice = None;
-        }
-    }
+    touched
 }
 
 /// Copy a slot's display info out of the save.
@@ -278,7 +185,7 @@ fn slot_info(doc: &Gen1Doc, slot: SlotId) -> Option<SlotInfo> {
                 mon.level_from_exp(),
             )
         }
-        SlotId::Daycare => {
+        SlotId::Daycare(_) => {
             let view = doc.save.daycare()?;
             let mon = view.mon();
             (
@@ -292,306 +199,12 @@ fn slot_info(doc: &Gen1Doc, slot: SlotId) -> Option<SlotInfo> {
     };
     Some(SlotInfo {
         nickname,
-        species,
-        types,
+        species: widgets::species_name(species),
+        types: (widgets::type_label(types.0), widgets::type_label(types.1)),
+        marks: String::new(),
         level,
         level_from_exp: (exp_level != level).then_some(exp_level),
     })
-}
-
-/// The 6 party cells plus the daycare cell, sized to the full width, on
-/// one row or two.
-fn party_strip(
-    ui: &mut egui::Ui,
-    doc: &Gen1Doc,
-    state: &mut StorageState,
-    queued: &mut Vec<Action>,
-    two_rows: bool,
-) {
-    let party_len = doc.save.party().len();
-    let hint = if ui.input(|i| i.has_touch_screen()) {
-        "tap to edit · hold for actions"
-    } else {
-        "drag to move · right-click for actions"
-    };
-    ui.horizontal_wrapped(|ui| {
-        ui.strong(format!("Party {party_len} / {}", offsets::PARTY_CAPACITY));
-        ui.weak(hint);
-    });
-    ui.add_space(2.0);
-
-    let mut slots: Vec<SlotId> = (0..offsets::PARTY_CAPACITY).map(SlotId::Party).collect();
-    slots.push(SlotId::Daycare);
-    let per_row = if two_rows { 4 } else { slots.len() };
-    let spacing = ui.spacing().item_spacing.x;
-    // The lower clamp must keep the whole strip inside [`CENTER_MIN_WIDTH`]:
-    // a strip wider than the column expands this `Ui`'s layout width, so
-    // the box grid below lays out under the detail panel and its clipped
-    // right columns stop taking clicks and drops (issue #47).
-    let slot_w = ((ui.available_width() - spacing * (per_row - 1) as f32) / per_row as f32)
-        .clamp(40.0, 190.0);
-    let size = egui::vec2(slot_w, 44.0);
-    for row in slots.chunks(per_row) {
-        ui.horizontal(|ui| {
-            for &slot in row {
-                slots::slot_cell(
-                    ui,
-                    doc,
-                    slot,
-                    size,
-                    slot_info(doc, slot),
-                    &mut state.selected,
-                    queued,
-                );
-            }
-        });
-    }
-}
-
-/// The 12 box tabs; every tab is also a drop target ("move to box N").
-/// Compact mode fits all tabs on one row — full labels wrap to three
-/// rows at the minimum center width and overflow short viewports.
-fn box_tabs(
-    ui: &mut egui::Ui,
-    doc: &Gen1Doc,
-    state: &mut StorageState,
-    queued: &mut Vec<Action>,
-    compact: bool,
-) {
-    let current = usize::from(doc.save.current_box_number());
-    ui.horizontal_wrapped(|ui| {
-        if compact {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.weak("Box");
-        }
-        for n in 0..offsets::NUM_BOXES {
-            let star = if n == current { " ★" } else { "" };
-            let count = doc.save.box_(n).len();
-            let label = if compact {
-                format!("{}{star}", n + 1)
-            } else {
-                format!("Box {}{star} ({count})", n + 1)
-            };
-            let mut response = ui.selectable_label(state.tab == n, label);
-            if compact {
-                // The dropped count — and the live-box note that compact
-                // mode has no room for below the strip — move up here.
-                let live = if doc.save.box_is_live(n) {
-                    "\nThis is the current box: edits go to the live working copy, \
-                     exactly as the game reads it."
-                } else {
-                    ""
-                };
-                response = response.on_hover_text(format!(
-                    "Box {} ({count} / {}){live}",
-                    n + 1,
-                    offsets::MONS_PER_BOX
-                ));
-            }
-            if response.clicked() && state.tab != n {
-                state.tab = n;
-            }
-            slots::handle_drop_target(ui, &response, doc, DropTarget::BoxTab(n), queued);
-        }
-    });
-    if !compact && doc.save.box_is_live(state.tab) {
-        ui.weak(
-            "This is the current box: edits go to the live working copy, exactly as the \
-             game reads it.",
-        );
-    }
-}
-
-/// The 4×5 grid of the viewed box, filling the available height. All 20
-/// cells render; trailing empties accept drops as "append".
-fn box_grid(
-    ui: &mut egui::Ui,
-    doc: &Gen1Doc,
-    state: &mut StorageState,
-    height: f32,
-    queued: &mut Vec<Action>,
-) {
-    const COLS: usize = 4;
-    const ROWS: usize = 5;
-    debug_assert_eq!(COLS * ROWS, offsets::MONS_PER_BOX);
-
-    let spacing = ui.spacing().item_spacing;
-    let slot_w = (ui.available_width() - spacing.x * (COLS as f32 - 1.0)) / COLS as f32;
-    // The floor is the two text lines plus the cell's 4pt inner margins:
-    // anything higher pushes the action row off short viewports.
-    let slot_h = ((height - spacing.y * (ROWS as f32 - 1.0)) / ROWS as f32).clamp(34.0, 84.0);
-    let size = egui::vec2(slot_w, slot_h);
-
-    let n = state.tab;
-    for row in 0..ROWS {
-        ui.horizontal(|ui| {
-            for col in 0..COLS {
-                let index = row * COLS + col;
-                let slot = SlotId::Box { box_n: n, index };
-                slots::slot_cell(
-                    ui,
-                    doc,
-                    slot,
-                    size,
-                    slot_info(doc, slot),
-                    &mut state.selected,
-                    queued,
-                );
-            }
-        });
-    }
-}
-
-/// Button fallbacks for the selected slot plus the "add Pokémon" group —
-/// everything the drags do, reachable without a mouse drag.
-fn action_row(
-    ui: &mut egui::Ui,
-    doc: &Gen1Doc,
-    state: &mut StorageState,
-    queued: &mut Vec<Action>,
-) {
-    let party_full = doc.save.party().len() >= offsets::PARTY_CAPACITY;
-    let box_full = doc.save.box_(state.tab).len() >= offsets::MONS_PER_BOX;
-
-    // Two deliberate rows, each of which fits the center column at its
-    // minimum width: a single row overflows under the detail panel at
-    // narrow sizes (a widget that merely *starts* inside a wrapped row
-    // still sticks out past the edge).
-    ui.horizontal_wrapped(|ui| match state.selected {
-        Some(slot @ SlotId::Party(_)) => {
-            if ui
-                .add_enabled(!box_full, egui::Button::new("Deposit ➡ this box"))
-                .clicked()
-            {
-                queued.push(Action::Transfer(slot, DropTarget::BoxTab(state.tab)));
-            }
-            if ui
-                .add_enabled(
-                    doc.save.daycare().is_none(),
-                    egui::Button::new("Move ➡ daycare"),
-                )
-                .clicked()
-            {
-                queued.push(Action::Transfer(slot, DropTarget::Slot(SlotId::Daycare)));
-            }
-            if ui.button("🗑 Delete").clicked() {
-                queued.push(Action::Delete(slot));
-            }
-        }
-        Some(slot @ SlotId::Box { .. }) => {
-            if ui
-                .add_enabled(!party_full, egui::Button::new("Withdraw ➡ party"))
-                .clicked()
-            {
-                queued.push(Action::Transfer(slot, DropTarget::Party));
-            }
-            if ui.button("🗑 Delete").clicked() {
-                queued.push(Action::Delete(slot));
-            }
-        }
-        Some(SlotId::Daycare) => {
-            if ui
-                .add_enabled(!party_full, egui::Button::new("Take ➡ party"))
-                .clicked()
-            {
-                queued.push(Action::Transfer(SlotId::Daycare, DropTarget::Party));
-            }
-            if ui.button("🗑 Clear daycare").clicked() {
-                queued.push(Action::Delete(SlotId::Daycare));
-            }
-        }
-        None => {
-            ui.weak("Select a slot or drag to move Pokémon.");
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        if let Some(picked) = widgets::species_combo(ui, "add_species", state.add_species) {
-            state.add_species = picked;
-        }
-        if ui
-            .add_enabled(!party_full, egui::Button::new("✚ party"))
-            .on_hover_text("Add at level 5 with zero DVs and no moves — set moves in the editor")
-            .clicked()
-        {
-            queued.push(Action::AddToParty(state.add_species));
-        }
-        if ui
-            .add_enabled(!box_full, egui::Button::new("✚ this box"))
-            .on_hover_text("Add at level 5 with zero DVs and no moves — set moves in the editor")
-            .clicked()
-        {
-            queued.push(Action::AddToBox(state.add_species, state.tab));
-        }
-    });
-}
-
-/// Apply one queued action, updating selection, dirty state and the
-/// notice banner.
-fn apply_action(
-    doc: &mut Gen1Doc,
-    state: &mut StorageState,
-    action: Action,
-    touched: &mut bool,
-    touched_boxes: &mut Vec<usize>,
-) {
-    let notice = |state: &mut StorageState, message: String| {
-        // Expiry is set on the next frame's clock via egui time; store
-        // f64::MAX-safe sentinel handled in header().
-        state.notice = Some((message, f64::MAX));
-    };
-    match action {
-        Action::Drop(from, to) | Action::Transfer(from, to) => {
-            match transfer::validate_drop(&doc.save, from, to) {
-                Ok(transfer::DropAction::NoOp) => {}
-                Ok(action) => match transfer::perform_drop(&mut doc.save, action) {
-                    Ok(new_slot) => {
-                        if let Some(slot) = new_slot {
-                            state.selected = Some(slot);
-                        }
-                        *touched = true;
-                        touched_boxes.extend(transfer::boxes_touched(action));
-                    }
-                    Err(message) => notice(state, message),
-                },
-                Err(e) => notice(state, e.message()),
-            }
-        }
-        Action::Delete(slot) => match slot {
-            SlotId::Party(i) => {
-                if i < doc.save.party().len() {
-                    doc.save.party_mut().remove(i);
-                    *touched = true;
-                }
-            }
-            SlotId::Box { box_n, index } => {
-                if index < doc.save.box_(box_n).len() {
-                    doc.save.box_mut(box_n).remove(index);
-                    *touched = true;
-                    touched_boxes.push(box_n);
-                }
-            }
-            SlotId::Daycare => {
-                let _ = doc.save.set_daycare(None);
-                *touched = true;
-            }
-        },
-        Action::AddToParty(species) => {
-            if detail::add_mon_to_party(doc, species) {
-                state.selected = Some(SlotId::Party(doc.save.party().len().saturating_sub(1)));
-                *touched = true;
-            }
-        }
-        Action::AddToBox(species, n) => {
-            if detail::add_mon_to_box(doc, species, n) {
-                state.selected = Some(SlotId::Box {
-                    box_n: n,
-                    index: doc.save.box_(n).len().saturating_sub(1),
-                });
-                *touched = true;
-                touched_boxes.push(n);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -602,6 +215,7 @@ mod layout_tests {
     use pksave::gen1::save::GameVariant;
 
     use super::*;
+    use crate::storage::{CENTER_MIN_WIDTH, DETAIL_DEFAULT_WIDTH, DETAIL_MIN_WIDTH};
 
     struct Layout {
         /// `available_width()` handed to the screen by its parent.
