@@ -150,12 +150,106 @@ jobs:
           POKERED_SYM: ${{ github.workspace }}/build/rom/pokered.sym
         run: |
           pip install -r e2e/requirements.txt
-          cd e2e && python -m pytest -v
+          cd e2e && python -m pytest -v --ignore=test_gen2_boot_edited_saves.py --ignore=test_gen2_box_withdrawal.py
 
       - name: Upload failure artifacts (screenshots)
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: e2e-artifacts
+          path: e2e/artifacts/
+          if-no-files-found: ignore
+
+  # The same for Gen 2: Gold, Silver and Crystal, built from pret/pokegold
+  # and pret/pokecrystal.
+  verify-against-gen2:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Read pins
+        id: pins
+        run: cargo run -q -p xtask -- pins >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the disassemblies at the pinned SHAs
+        run: |
+          set -euo pipefail
+          fetch() {
+            git init -q "build/$1"
+            git -C "build/$1" remote add origin "https://github.com/pret/$1.git"
+            git -C "build/$1" fetch --depth 1 origin "$2"
+            git -C "build/$1" checkout -q FETCH_HEAD
+          }
+          fetch pokegold "${{ steps.pins.outputs.pokegold }}"
+          fetch pokecrystal "${{ steps.pins.outputs.pokecrystal }}"
+
+      - name: Cache the ROM builds
+        id: rom-cache
+        uses: actions/cache@v6
+        with:
+          path: build/rom
+          key: gen2-${{ steps.pins.outputs.pokegold }}-${{ steps.pins.outputs.pokecrystal }}-rgbds-${{ steps.pins.outputs.rgbds }}
+
+      - name: Install RGBDS and build the ROMs
+        if: steps.rom-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/rgbds.tar.xz \
+            "https://github.com/gbdev/rgbds/releases/download/v${{ steps.pins.outputs.rgbds }}/rgbds-linux-x86_64.tar.xz"
+          mkdir -p "$HOME/rgbds"
+          tar -xf /tmp/rgbds.tar.xz -C "$HOME/rgbds"
+          bindir=$(dirname "$(find "$HOME/rgbds" -name rgbasm -type f | head -n1)")
+          export PATH="$bindir:$PATH"
+          make -C build/pokegold -j"$(nproc)" gold silver
+          make -C build/pokecrystal -j"$(nproc)" crystal
+          mkdir -p build/rom
+          cp build/pokegold/poke{gold,silver}.{gbc,sym} build/pokecrystal/pokecrystal.{gbc,sym} build/rom/
+
+      - name: Verify ROM SHA-1s against pins
+        run: |
+          sha1sum -c - <<EOF
+          ${{ steps.pins.outputs.gold_rom_sha1 }}  build/rom/pokegold.gbc
+          ${{ steps.pins.outputs.silver_rom_sha1 }}  build/rom/pokesilver.gbc
+          ${{ steps.pins.outputs.crystal_rom_sha1 }}  build/rom/pokecrystal.gbc
+          EOF
+
+      - name: Generated tables are up to date
+        run: |
+          cargo run -p xtask -- gen2-tables --pokegold build/pokegold --pokecrystal build/pokecrystal
+          git diff --exit-code
+          test -z "$(git status --porcelain crates/pksave/src/gen2/data/generated)"
+
+      - name: Offsets match the symbol files
+        run: >
+          cargo run -p xtask -- gen2-offsets-check --gold build/rom/pokegold.sym
+          --silver build/rom/pokesilver.sym --crystal build/rom/pokecrystal.sym
+
+      - name: Build e2e fixtures with the core crate
+        run: cargo run -p xtask -- make-gen2-fixtures --out e2e/fixtures-gen2
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: e2e/requirements.txt
+
+      - name: Boot fixtures in PyBoy (e2e)
+        env:
+          POKEGOLD_ROM: ${{ github.workspace }}/build/rom/pokegold.gbc
+          POKEGOLD_SYM: ${{ github.workspace }}/build/rom/pokegold.sym
+          POKESILVER_ROM: ${{ github.workspace }}/build/rom/pokesilver.gbc
+          POKESILVER_SYM: ${{ github.workspace }}/build/rom/pokesilver.sym
+          POKECRYSTAL_ROM: ${{ github.workspace }}/build/rom/pokecrystal.gbc
+          POKECRYSTAL_SYM: ${{ github.workspace }}/build/rom/pokecrystal.sym
+        run: |
+          pip install -r e2e/requirements.txt
+          cd e2e && python -m pytest -v test_gen2_boot_edited_saves.py test_gen2_box_withdrawal.py
+
+      - name: Upload failure artifacts (screenshots)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-artifacts-gen2
           path: e2e/artifacts/
           if-no-files-found: ignore
