@@ -1,7 +1,7 @@
 {
   "name": "Pokémon SRM Editor",
   "short_name": "SRM Editor",
-  "description": "Free save editor for Pokémon Red, Blue and Yellow (.srm / .sav files). Edit party, PC boxes, items, badges and Pokédex in your browser — files never leave your device.",
+  "description": "Free save editor for Pokémon Red, Blue, Yellow, Gold, Silver and Crystal (.srm / .sav files). Edit party, PC boxes, items, badges and Pokédex in your browser — files never leave your device.",
   "start_url": "/pokemon/",
   "scope": "/pokemon/",
   "display": "standalone",

@@ -1,5 +1,7 @@
 # Pokémon Generation I (Red/Blue/Yellow) Save Format Reference
 
+Generation II is described [at the end](#generation-ii-goldsilvercrystal).
+
 Ground truth for this repository. All offsets below were derived from the
 **pret/pokered** disassembly at commit `1e96034092686d006e863cace09e87273051a3d8`,
 whose build reproduces the retail Pokémon Red ROM byte-for-byte
@@ -207,3 +209,54 @@ Identical save layout (same offsets, sizes, checksums). Yellow gives meaning
 to 0x271C (Pikachu friendship) and uses the starter fields differently.
 Variant detection is therefore heuristic and only affects UI labeling, never
 parsing.
+
+## Generation II (Gold/Silver/Crystal)
+
+International releases only. Same 32 KiB dump; emulators append the clock.
+Offsets are in `crates/pksave/src/gen2/offsets.rs`, each named after its label
+in **pret/pokegold** and **pret/pokecrystal** (pinned in
+`crates/xtask/src/pins.rs`) and checked against their symbol files. Crystal
+1.0 and 1.1 share one layout.
+
+| | Gold/Silver | Crystal |
+|---|---|---|
+| Main data (`sGameData`) | 0x2009–0x2D68 | 0x2009–0x2B82 |
+| Checksum, 16-bit little-endian | 0x2D69 | 0x2D0D |
+| Backup of the main data | five pieces, see `GOLD_SILVER.backup` | 0x1209, one piece |
+| Backup checksum | 0x7E6D | 0x1F0D |
+| Current box, working copy (`sBox`) | 0x2D6C | 0x2D10 |
+| Hall of Fame, 30 teams of 0x62 | 0x321A | 0x32C0 |
+| Party | 0x288A | 0x2865 |
+
+In both: options at 0x2000, party mail at 0x0600 with a backup at 0x071A,
+boxes 1–7 from 0x4000 and 8–14 from 0x6000, 0x450 bytes apart.
+
+- **Checksum**: the 16-bit sum of the covered bytes. Each copy also needs the
+  values 99 before its data and 127 after its checksum.
+- **Loading**: when the main copy fails, the games silently load the backup.
+  Only when both fail is the save called corrupted.
+- **Current box**: on CONTINUE the box in the bank is copied over `sBox`.
+- **Mail**: the backup is copied over the primary on load. Pokémon holding
+  mail cannot be in a box or the Day-Care.
+
+A boxed Pokémon is 0x20 bytes; in the party 0x10 follow. Big-endian.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0x00 | 1 | Species, by National Dex number |
+| 0x01 | 1 | Held item |
+| 0x02 | 4 | Moves |
+| 0x06 | 2 | Original trainer ID |
+| 0x08 | 3 | Experience |
+| 0x0B | 10 | Stat experience: HP, Attack, Defense, Speed, Special |
+| 0x15 | 2 | DVs: Attack, Defense, Speed, Special. They also give gender, shininess, the Unown letter and Hidden Power |
+| 0x17 | 4 | PP; the top two bits count PP Ups |
+| 0x1B | 1 | Happiness; for an egg, the cycles left |
+| 0x1C | 1 | Pokérus: strain and days left |
+| 0x1D | 2 | Caught data (Crystal only) |
+| 0x1F | 1 | Level |
+| 0x20 | 2 | Status, unused |
+| 0x22 | 14 | HP, max HP, Attack, Defense, Speed, Sp. Atk, Sp. Def |
+
+An egg is marked by 0xFD in the species list before the records; the record
+itself holds the species that will hatch.
