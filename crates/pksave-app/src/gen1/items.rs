@@ -4,8 +4,8 @@
 use pksave::gen1::items::MAX_QTY;
 use pksave::gen1::offsets;
 
-use crate::app::Doc;
-use crate::widgets;
+use crate::gen1::widgets;
+use crate::gen1::Gen1Doc;
 
 pub struct ItemsState {
     pub bag_add_id: u8,
@@ -28,7 +28,7 @@ enum Which {
     Pc,
 }
 
-pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut ItemsState) {
+pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut ItemsState) {
     ui.heading("Items");
     ui.add_space(4.0);
     let mut touched = false;
@@ -62,7 +62,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut ItemsState) {
 
 fn list_panel(
     ui: &mut egui::Ui,
-    doc: &mut Doc,
+    doc: &mut Gen1Doc,
     which: Which,
     title: &str,
     capacity: usize,
@@ -149,14 +149,14 @@ fn list_panel(
     touched
 }
 
-fn view_len(doc: &Doc, which: Which) -> usize {
+fn view_len(doc: &Gen1Doc, which: Which) -> usize {
     match which {
         Which::Bag => doc.save.bag_items().len(),
         Which::Pc => doc.save.pc_items().len(),
     }
 }
 
-fn get_entry(doc: &Doc, which: Which, index: usize) -> Option<(u8, u8)> {
+fn get_entry(doc: &Gen1Doc, which: Which, index: usize) -> Option<(u8, u8)> {
     match which {
         Which::Bag => doc.save.bag_items().get(index),
         Which::Pc => doc.save.pc_items().get(index),
@@ -164,7 +164,7 @@ fn get_entry(doc: &Doc, which: Which, index: usize) -> Option<(u8, u8)> {
 }
 
 fn with_list(
-    doc: &mut Doc,
+    doc: &mut Gen1Doc,
     which: Which,
     f: impl FnOnce(&mut pksave::gen1::items::ItemListMut<'_>),
 ) {

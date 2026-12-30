@@ -1,5 +1,5 @@
 //! pksave-app: the Pokémon SRM Editor GUI (egui/eframe) over the
-//! `pksave` Gen 1 save-editing library.
+//! `pksave` save-editing library.
 //!
 //! One codebase, two targets: a native desktop binary and a
 //! `wasm32-unknown-unknown` build bootstrapped by trunk (see `index.html`
@@ -8,7 +8,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod doc;
+mod editor;
 mod error;
+mod gen1;
 mod history;
 mod io;
 mod screens;

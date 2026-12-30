@@ -13,9 +13,10 @@ mod widget_tests;
 
 use pksave::gen1::offsets;
 use pksave::gen1::pokemon::{MonView, PartyMon};
+use pksave::Diagnostic;
 
-use crate::app::Doc;
-use crate::widgets;
+use crate::gen1::widgets;
+use crate::gen1::Gen1Doc;
 use slots::{Action, SlotId, SlotInfo};
 use transfer::DropTarget;
 
@@ -59,7 +60,12 @@ impl Default for StorageState {
     }
 }
 
-pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut StorageState) {
+pub fn ui(
+    ui: &mut egui::Ui,
+    doc: &mut Gen1Doc,
+    state: &mut StorageState,
+    diagnostics: &[Diagnostic],
+) {
     state.tab = state.tab.min(offsets::NUM_BOXES - 1);
     clamp_selection(doc, state);
 
@@ -105,7 +111,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut StorageState) {
     egui::CentralPanel::default().show(ui, |ui| {
         let compact =
             ui.available_height() < COMPACT_MAX_HEIGHT || ui.available_width() < COMPACT_MAX_WIDTH;
-        header(ui, doc, state, &mut touched);
+        header(ui, doc, state, diagnostics, &mut touched);
         ui.add_space(6.0);
         party_strip(ui, doc, state, &mut queued);
         ui.add_space(8.0);
@@ -140,7 +146,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut StorageState) {
 }
 
 /// Drop a selection that no longer points at an occupied slot.
-fn clamp_selection(doc: &Doc, state: &mut StorageState) {
+fn clamp_selection(doc: &Gen1Doc, state: &mut StorageState) {
     let valid = match state.selected {
         Some(SlotId::Party(i)) => i < doc.save.party().len(),
         Some(SlotId::Box { box_n, index }) => {
@@ -154,7 +160,13 @@ fn clamp_selection(doc: &Doc, state: &mut StorageState) {
     }
 }
 
-fn header(ui: &mut egui::Ui, doc: &mut Doc, state: &mut StorageState, touched: &mut bool) {
+fn header(
+    ui: &mut egui::Ui,
+    doc: &mut Gen1Doc,
+    state: &mut StorageState,
+    diagnostics: &[Diagnostic],
+    touched: &mut bool,
+) {
     ui.heading("Pokémon");
     if !doc.save.boxes_initialized() {
         ui.colored_label(
@@ -163,7 +175,7 @@ fn header(ui: &mut egui::Ui, doc: &mut Doc, state: &mut StorageState, touched: &
              (see W-BOX-INIT in Overview).",
         );
     }
-    if doc.save.box_is_live(state.tab) && doc.diagnostics.iter().any(|d| d.code == "W-BOX-STALE") {
+    if doc.save.box_is_live(state.tab) && diagnostics.iter().any(|d| d.code == "W-BOX-STALE") {
         ui.horizontal(|ui| {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
@@ -201,7 +213,7 @@ fn header(ui: &mut egui::Ui, doc: &mut Doc, state: &mut StorageState, touched: &
 }
 
 /// Copy a slot's display info out of the save.
-fn slot_info(doc: &Doc, slot: SlotId) -> Option<SlotInfo> {
+fn slot_info(doc: &Gen1Doc, slot: SlotId) -> Option<SlotInfo> {
     let (nickname, species, level, exp_level) = match slot {
         SlotId::Party(i) => {
             let party = doc.save.party();
@@ -249,7 +261,12 @@ fn slot_info(doc: &Doc, slot: SlotId) -> Option<SlotInfo> {
 }
 
 /// The 6 party cells plus the daycare cell, sized to the full width.
-fn party_strip(ui: &mut egui::Ui, doc: &Doc, state: &mut StorageState, queued: &mut Vec<Action>) {
+fn party_strip(
+    ui: &mut egui::Ui,
+    doc: &Gen1Doc,
+    state: &mut StorageState,
+    queued: &mut Vec<Action>,
+) {
     let party_len = doc.save.party().len();
     ui.horizontal(|ui| {
         ui.strong(format!("Party {party_len} / {}", offsets::PARTY_CAPACITY));
@@ -308,7 +325,7 @@ fn party_strip(ui: &mut egui::Ui, doc: &Doc, state: &mut StorageState, queued: &
 /// rows at the minimum center width and overflow short viewports.
 fn box_tabs(
     ui: &mut egui::Ui,
-    doc: &Doc,
+    doc: &Gen1Doc,
     state: &mut StorageState,
     queued: &mut Vec<Action>,
     compact: bool,
@@ -361,7 +378,7 @@ fn box_tabs(
 /// cells render; trailing empties accept drops as "append".
 fn box_grid(
     ui: &mut egui::Ui,
-    doc: &Doc,
+    doc: &Gen1Doc,
     state: &mut StorageState,
     height: f32,
     queued: &mut Vec<Action>,
@@ -399,7 +416,12 @@ fn box_grid(
 
 /// Button fallbacks for the selected slot plus the "add Pokémon" group —
 /// everything the drags do, reachable without a mouse drag.
-fn action_row(ui: &mut egui::Ui, doc: &Doc, state: &mut StorageState, queued: &mut Vec<Action>) {
+fn action_row(
+    ui: &mut egui::Ui,
+    doc: &Gen1Doc,
+    state: &mut StorageState,
+    queued: &mut Vec<Action>,
+) {
     let party_full = doc.save.party().len() >= offsets::PARTY_CAPACITY;
     let box_full = doc.save.box_(state.tab).len() >= offsets::MONS_PER_BOX;
 
@@ -478,7 +500,7 @@ fn action_row(ui: &mut egui::Ui, doc: &Doc, state: &mut StorageState, queued: &m
 /// Apply one queued action, updating selection, dirty state and the
 /// notice banner.
 fn apply_action(
-    doc: &mut Doc,
+    doc: &mut Gen1Doc,
     state: &mut StorageState,
     action: Action,
     touched: &mut bool,
@@ -566,7 +588,7 @@ mod layout_tests {
     /// size in a headless egui context and report the resulting layout.
     fn layout_at(size: egui::Vec2) -> Layout {
         let ctx = egui::Context::default();
-        let mut doc = Doc::new_empty(GameVariant::RedBlue);
+        let mut doc = Gen1Doc::new_empty(GameVariant::RedBlue);
         let mut state = StorageState::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -577,7 +599,7 @@ mod layout_tests {
             let mut output = ctx.run_ui(input.clone(), |ui| {
                 avail = ui.available_width();
                 super::widget_tests::remember_host(ui);
-                super::ui(ui, &mut doc, &mut state);
+                super::ui(ui, &mut doc, &mut state, &[]);
             });
             output.textures_delta.clear(); // nothing is painted
         }

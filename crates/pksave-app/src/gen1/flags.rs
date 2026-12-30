@@ -6,7 +6,7 @@ use pksave::gen1::events::TOWN_NAMES;
 use pksave::gen1::offsets;
 use pksave::gen1::trainer::Badge;
 
-use crate::app::Doc;
+use crate::gen1::Gen1Doc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum FlagsTab {
@@ -34,7 +34,7 @@ const BADGE_NAMES: [&str; 8] = [
     "Earth Badge",
 ];
 
-pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut FlagsState) {
+pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut FlagsState) {
     ui.heading("Flags");
     ui.add_space(4.0);
 
@@ -54,7 +54,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut FlagsState) {
     }
 }
 
-fn events_tab(ui: &mut egui::Ui, doc: &mut Doc, state: &mut FlagsState) {
+fn events_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut FlagsState) {
     let mut touched = false;
     ui.horizontal(|ui| {
         ui.label("Filter:");
@@ -115,7 +115,7 @@ fn events_tab(ui: &mut egui::Ui, doc: &mut Doc, state: &mut FlagsState) {
     }
 }
 
-fn badges_fly_tab(ui: &mut egui::Ui, doc: &mut Doc) {
+fn badges_fly_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc) {
     let mut touched = false;
     ui.columns(2, |columns| {
         columns[0].group(|ui| {
@@ -144,7 +144,7 @@ fn badges_fly_tab(ui: &mut egui::Ui, doc: &mut Doc) {
     }
 }
 
-fn hidden_items_tab(ui: &mut egui::Ui, doc: &mut Doc) {
+fn hidden_items_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc) {
     let mut touched = false;
     ui.colored_label(
         ui.visuals().warn_fg_color,
@@ -190,7 +190,7 @@ fn hidden_items_tab(ui: &mut egui::Ui, doc: &mut Doc) {
     }
 }
 
-fn missables_tab(ui: &mut egui::Ui, doc: &mut Doc) {
+fn missables_tab(ui: &mut egui::Ui, doc: &mut Gen1Doc) {
     let mut touched = false;
     ui.colored_label(
         ui.visuals().warn_fg_color,

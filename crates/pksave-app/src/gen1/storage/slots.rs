@@ -6,8 +6,8 @@
 use pksave::gen1::offsets;
 
 use super::transfer::{self, DropTarget};
-use crate::app::Doc;
-use crate::widgets;
+use crate::gen1::widgets;
+use crate::gen1::Gen1Doc;
 
 /// Identity of one storage slot.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -183,7 +183,7 @@ fn truncated(ui: &egui::Ui, text: &str, width: f32, style: egui::TextStyle) -> S
 #[allow(clippy::too_many_arguments)]
 pub fn slot_cell(
     ui: &mut egui::Ui,
-    doc: &Doc,
+    doc: &Gen1Doc,
     slot: SlotId,
     size: egui::Vec2,
     info: Option<SlotInfo>,
@@ -280,7 +280,7 @@ fn drag_preview(ui: &egui::Ui, id: egui::Id, size: egui::Vec2, info: &SlotInfo) 
 pub fn handle_drop_target(
     ui: &egui::Ui,
     response: &egui::Response,
-    doc: &Doc,
+    doc: &Gen1Doc,
     target: DropTarget,
     queued: &mut Vec<Action>,
 ) {
@@ -307,7 +307,7 @@ pub fn handle_drop_target(
 /// Right-click actions for an occupied slot.
 fn context_menu(
     ui: &mut egui::Ui,
-    doc: &Doc,
+    doc: &Gen1Doc,
     slot: SlotId,
     selected: &mut Option<SlotId>,
     queued: &mut Vec<Action>,
