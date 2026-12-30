@@ -28,9 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use pksave::gen1::checksum::{self, Region};
-use pksave::gen1::pokemon::PartyMon as _;
-use pksave::gen1::save::SaveFile;
+use pksave::{AnySave, SaveSummary};
 
 /// The libretro core directory holding Gen 1 battery saves — literally
 /// `Gambatte`, capital G (other cores' dirs, e.g. `gpSP`, are ignored).
@@ -235,40 +233,30 @@ fn collect_saves(
 /// on real saves and always mechanically repairable, whereas a wrong
 /// main checksum means the very bytes the preview reads are untrustworthy.
 fn preview_or_diagnostic(bytes: Vec<u8>) -> (Option<SavePreview>, Option<String>) {
-    let save = match SaveFile::from_bytes(bytes) {
+    let save = match AnySave::from_bytes(bytes) {
         Ok(save) => save,
         Err(e) => return (None, Some(e.to_string())),
     };
-    let main_mismatch = checksum::verify(save.as_bytes())
-        .into_iter()
-        .find(|m| m.region == Region::Main);
-    if let Some(m) = main_mismatch {
-        return (
-            None,
-            Some(format!(
-                "main checksum invalid (stored 0x{:02X}, computed 0x{:02X}) — not a valid Gen 1 save",
-                m.stored, m.computed
-            )),
-        );
+    let save = save.as_save_game();
+    if let Some(error) = save.main_checksum_error() {
+        return (None, Some(error));
     }
-    (Some(build_preview(&save)), None)
+    (Some(build_preview(save.summary())), None)
 }
 
-fn build_preview(save: &SaveFile) -> SavePreview {
-    let time = save.play_time();
-    let party = save.party();
-    let party_summary = if party.is_empty() {
-        "empty party".to_owned()
-    } else {
-        let count = party.len();
-        let max_level = (0..count).map(|i| party.mon(i).level()).max().unwrap_or(0);
-        let plural = if count == 1 { "" } else { "s" };
-        format!("{count} mon{plural}, lv {max_level} max")
+fn build_preview(summary: SaveSummary) -> SavePreview {
+    let party_summary = match summary.party_levels.iter().max() {
+        None => "empty party".to_owned(),
+        Some(max_level) => {
+            let count = summary.party_levels.len();
+            let plural = if count == 1 { "" } else { "s" };
+            format!("{count} mon{plural}, lv {max_level} max")
+        }
     };
     SavePreview {
-        trainer_name: save.player_name(),
-        badges: save.badges().count_ones(),
-        play_time: format!("{}:{:02}", time.hours, time.minutes),
+        trainer_name: summary.player_name,
+        badges: summary.badges,
+        play_time: format!("{}:{:02}", summary.hours, summary.minutes),
         party_summary,
     }
 }
@@ -443,7 +431,7 @@ fn list_roots() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pksave::gen1::save::GameVariant;
+    use pksave::gen1::save::{GameVariant, SaveFile};
     use std::fs;
 
     /// A tempdir posing as a mounted volume root.

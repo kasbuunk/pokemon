@@ -141,17 +141,15 @@ pub fn format_timestamp(secs_since_epoch: u64) -> String {
 /// One-line trainer summary of a snapshot for the history table
 /// (parsed lazily from the blob); `None` when the blob does not parse.
 pub fn summarize(bytes: &[u8]) -> Option<String> {
-    let save = pksave::gen1::save::SaveFile::from_bytes(bytes.to_vec()).ok()?;
-    let time = save.play_time();
-    let badges = save.badges().count_ones();
-    let party = save.party().len();
+    let save = pksave::AnySave::from_bytes(bytes.to_vec()).ok()?;
+    let summary = save.as_save_game().summary();
+    let badges = summary.badges;
+    let party = summary.party_levels.len();
     let badge_plural = if badges == 1 { "" } else { "s" };
     let mon_plural = if party == 1 { "" } else { "s" };
     Some(format!(
         "{} · {badges} badge{badge_plural} · {}:{:02} · {party} mon{mon_plural}",
-        save.player_name(),
-        time.hours,
-        time.minutes
+        summary.player_name, summary.hours, summary.minutes
     ))
 }
 
