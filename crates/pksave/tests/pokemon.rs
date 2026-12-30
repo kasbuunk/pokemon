@@ -8,7 +8,7 @@ use pksave::gen1::pokemon::{
     PartyMonView,
 };
 use pksave::gen1::stats::{
-    calc_stat, compose_pp, current_pp, exp_for_level, level_for_exp, pp_ups, Dvs,
+    calc_stat, compose_pp, current_pp, exp_for_level, level_for_exp, max_pp, pp_ups, Dvs,
 };
 use proptest::prelude::*;
 
@@ -698,4 +698,16 @@ fn moves_read_back_in_slot_order() {
     let mut bytes = [0u8; PARTY_MON_SIZE];
     PartyMonMut::new(&mut bytes).set_moves([10, 20, 30, 40]);
     assert_eq!(PartyMonView::new(&bytes).moves(), [10, 20, 30, 40]);
+}
+
+#[test]
+fn max_pp_adds_a_capped_fifth_per_pp_up() {
+    assert_eq!(max_pp(35, 0), 35);
+    assert_eq!(max_pp(35, 3), 56);
+    assert_eq!(max_pp(5, 3), 8);
+    // A fifth of 40 is 8, but the game adds at most 7.
+    assert_eq!(max_pp(40, 3), 61);
+    // No move, and glitch data, stay in the 6-bit field.
+    assert_eq!(max_pp(0, 3), 0);
+    assert_eq!(max_pp(255, 3), 63);
 }
