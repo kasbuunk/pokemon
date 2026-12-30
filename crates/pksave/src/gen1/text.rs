@@ -140,8 +140,8 @@ pub const CHARMAP: &[(u8, &str)] = &[
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TextError {
     /// A character (reported as the first char of the unmatched input)
-    /// has no Gen 1 encoding.
-    #[error("character {0:?} has no Gen 1 encoding")]
+    /// cannot be used in a name.
+    #[error("character {0:?} cannot be used in a name")]
     Unencodable(char),
     /// The encoded text plus its terminator does not fit the field.
     #[error(
@@ -158,12 +158,17 @@ pub enum TextError {
 /// Decode a Gen 1 text field. Stops at the `0x50` terminator; bytes with
 /// no printable mapping become U+FFFD.
 pub fn decode(bytes: &[u8]) -> String {
+    decode_with(CHARMAP, bytes)
+}
+
+/// [`decode`] with another generation's character map.
+pub(crate) fn decode_with(charmap: &[(u8, &str)], bytes: &[u8]) -> String {
     let mut out = String::new();
     for &b in bytes {
         if b == TERMINATOR {
             break;
         }
-        match CHARMAP.iter().find(|&&(byte, _)| byte == b) {
+        match charmap.iter().find(|&&(byte, _)| byte == b) {
             Some(&(_, s)) => out.push_str(s),
             None => out.push('\u{FFFD}'),
         }
@@ -175,10 +180,19 @@ pub fn decode(bytes: &[u8]) -> String {
 /// `0x50` terminator, then `0x50` padding. Matching is greedy
 /// longest-first, so ligatures like `"'d"` win over `'` + `d`.
 pub fn encode(s: &str, field_len: usize) -> Result<Vec<u8>, TextError> {
+    encode_with(CHARMAP, s, field_len)
+}
+
+/// [`encode`] with another generation's character map.
+pub(crate) fn encode_with(
+    charmap: &[(u8, &str)],
+    s: &str,
+    field_len: usize,
+) -> Result<Vec<u8>, TextError> {
     let mut bytes = Vec::new();
     let mut rest = s;
     while !rest.is_empty() {
-        let longest_match = CHARMAP
+        let longest_match = charmap
             .iter()
             .filter(|&&(_, text)| rest.starts_with(text))
             .max_by_key(|&&(_, text)| text.len());

@@ -19,6 +19,9 @@ impl Charmap {
         let mut entries = Vec::new();
         for (lineno, line) in text.lines().enumerate() {
             let trimmed = line.trim();
+            if trimmed == "pushc" {
+                break; // Gen 2: separate charmaps (Unown, ASCII) follow
+            }
             let Some(rest) = trimmed.strip_prefix("charmap ") else {
                 continue;
             };

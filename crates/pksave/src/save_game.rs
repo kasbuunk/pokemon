@@ -13,7 +13,7 @@ use crate::Diagnostic;
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LoadError {
     /// The buffer is shorter than one 32 KiB SRAM image.
-    #[error("save file is {len} bytes; a Gen 1 save is at least 0x8000 (32768) bytes")]
+    #[error("save file is {len} bytes; a save is at least 0x8000 (32768) bytes")]
     TooShort {
         /// Actual length of the rejected buffer.
         len: usize,
