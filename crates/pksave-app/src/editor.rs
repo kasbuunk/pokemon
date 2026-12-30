@@ -8,6 +8,7 @@
 use pksave::{AnySave, Diagnostic, Game, LoadError, SaveGame};
 
 use crate::gen1::Gen1Editor;
+use crate::gen2::Gen2Editor;
 use crate::history::spans::FieldSpan;
 use crate::screens::hex::Region;
 use crate::screens::Screen;
@@ -77,6 +78,7 @@ pub trait GameEditor {
 /// Dereferences to [`GameEditor`].
 pub enum Editor {
     Gen1(Gen1Editor),
+    Gen2(Gen2Editor),
 }
 
 impl Editor {
@@ -84,6 +86,7 @@ impl Editor {
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Editor, LoadError> {
         Ok(match AnySave::from_bytes(bytes)? {
             AnySave::Gen1(save) => Editor::Gen1(Gen1Editor::open(save)),
+            AnySave::Gen2(save) => Editor::Gen2(Gen2Editor::open(save)),
         })
     }
 
@@ -91,6 +94,7 @@ impl Editor {
     pub fn new_empty(game: Game) -> Editor {
         match game {
             Game::Gen1(variant) => Editor::Gen1(Gen1Editor::new_empty(variant)),
+            Game::Gen2(version) => Editor::Gen2(Gen2Editor::new_empty(version)),
         }
     }
 }
@@ -101,6 +105,7 @@ impl std::ops::Deref for Editor {
     fn deref(&self) -> &Self::Target {
         match self {
             Editor::Gen1(editor) => editor,
+            Editor::Gen2(editor) => editor,
         }
     }
 }
@@ -109,6 +114,7 @@ impl std::ops::DerefMut for Editor {
     fn deref_mut(&mut self) -> &mut Self::Target {
         match self {
             Editor::Gen1(editor) => editor,
+            Editor::Gen2(editor) => editor,
         }
     }
 }

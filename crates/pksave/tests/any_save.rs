@@ -1,11 +1,12 @@
 //! The generation-independent boundary (`AnySave`, `Game`, `SaveGame`)
-//! must agree with the concrete Gen 1 API behind it.
+//! must agree with the concrete APIs behind it.
 
 use pksave::gen1::checksum::Region;
 use pksave::gen1::data::DEX_TO_INDEX;
 use pksave::gen1::offsets;
-use pksave::gen1::save::SaveFile;
-use pksave::{recognize_unsupported, AnySave, Game, LoadError, SaveGame};
+use pksave::gen1::save::{GameVariant, SaveFile};
+use pksave::gen2::save::Version;
+use pksave::{AnySave, Game, LoadError, SaveGame};
 
 fn codes(diags: &[pksave::Diagnostic]) -> Vec<&'static str> {
     diags.iter().map(|d| d.code).collect()
@@ -35,7 +36,7 @@ fn short_and_corrupt_input_behave_like_gen1() {
 
 #[test]
 fn diagnostics_as_saved_ignores_stale_but_reports_pinned_checksums() {
-    let AnySave::Gen1(mut save) = AnySave::new_empty(Game::ALL[0]);
+    let mut save = SaveFile::new_empty(GameVariant::RedBlue);
     let clean = codes(&save.diagnostics());
     save.set_money(123_456).expect("in range");
     assert!(codes(&save.diagnostics()).contains(&"W-CHECKSUM-MAIN"));
@@ -58,7 +59,7 @@ fn diagnostics_as_saved_keeps_on_disk_corruption_until_an_edit() {
 
 #[test]
 fn summary_reads_the_headline_fields() {
-    let AnySave::Gen1(mut save) = AnySave::new_empty(Game::ALL[0]);
+    let mut save = SaveFile::new_empty(GameVariant::RedBlue);
     save.set_badges(0b101);
     let mut mon = [0u8; offsets::PARTY_MON_SIZE];
     mon[0] = DEX_TO_INDEX[1];
@@ -71,42 +72,43 @@ fn summary_reads_the_headline_fields() {
     assert_eq!(summary.party_levels, [42]);
 }
 
-/// A file with the markers and checksum a Gen 2 game writes.
-fn gen2_like(data_end: usize, checksum: usize) -> Vec<u8> {
-    let mut bytes = vec![0u8; 0x8000];
-    bytes[0x2008] = 99;
-    for (i, b) in bytes[0x2009..data_end].iter_mut().enumerate() {
-        *b = (i * 31 % 251) as u8;
+/// Which generation and version a file opens as.
+fn opens_as(bytes: &[u8]) -> Game {
+    match AnySave::from_bytes(bytes.to_vec()).expect("long enough") {
+        AnySave::Gen1(_) => Game::ALL[0],
+        AnySave::Gen2(save) => Game::Gen2(save.version()),
     }
-    let sum = bytes[0x2009..data_end]
-        .iter()
-        .fold(0u16, |sum, &b| sum.wrapping_add(u16::from(b)));
-    bytes[checksum..checksum + 2].copy_from_slice(&sum.to_le_bytes());
-    bytes[checksum + 2] = 127;
-    bytes
 }
 
 #[test]
-fn gen2_saves_are_recognized() {
-    let gold = gen2_like(0x2D69, 0x2D69);
-    assert_eq!(recognize_unsupported(&gold), Some("Pokémon Gold/Silver"));
-    let crystal = gen2_like(0x2B83, 0x2D0D);
-    assert_eq!(recognize_unsupported(&crystal), Some("Pokémon Crystal"));
+fn files_open_as_the_game_that_wrote_them() {
+    let gen2 = Version::ALL.map(|v| (v, AnySave::new_empty(Game::Gen2(v))));
+    for (version, save) in gen2 {
+        let game = Game::Gen2(version);
+        let good = save.as_save_game().to_bytes();
+        assert_eq!(opens_as(&good), game);
 
-    // One wrong byte and the file no longer proves what it is.
-    let mut corrupt = gold;
-    corrupt[0x2100] ^= 1;
-    assert_eq!(recognize_unsupported(&corrupt), None);
-}
+        // The main copy damaged: the backup still tells.
+        let mut damaged = good.clone();
+        damaged[0x2100] ^= 1;
+        assert_eq!(opens_as(&damaged), game);
 
-#[test]
-fn supported_blank_and_short_files_are_not_mistaken_for_gen2() {
-    for game in Game::ALL {
-        let bytes = AnySave::new_empty(game).as_save_game().to_bytes();
-        assert_eq!(recognize_unsupported(&bytes), None, "{}", game.label());
+        // Both damaged: the marker bytes do.
+        for piece in version.layout().backup {
+            damaged[piece.backup] ^= 1;
+        }
+        assert_eq!(opens_as(&damaged), game);
+
+        // An emulator footer changes nothing.
+        let mut long = good;
+        long.extend([0xAB; 16]);
+        assert_eq!(opens_as(&long), game);
     }
-    for fill in [0x00, 0xFF] {
-        assert_eq!(recognize_unsupported(&vec![fill; 0x8000]), None);
+    for game in &Game::ALL[..2] {
+        let bytes = AnySave::new_empty(*game).as_save_game().to_bytes();
+        assert_eq!(opens_as(&bytes), Game::ALL[0]);
     }
-    assert_eq!(recognize_unsupported(&[99; 0x2100]), None);
+    for fill in [0x00, 0xFF, 99] {
+        assert_eq!(opens_as(&vec![fill; 0x8000]), Game::ALL[0]);
+    }
 }

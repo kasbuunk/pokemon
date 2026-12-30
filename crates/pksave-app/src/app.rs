@@ -6,7 +6,7 @@ mod chrome;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 
-use pksave::{changed_ranges, recognize_unsupported, Game};
+use pksave::{changed_ranges, Game};
 
 use crate::doc::Doc;
 use crate::error::AppError;
@@ -210,15 +210,6 @@ impl SdState {
     }
 }
 
-/// A file that turned out to be a save of a game the editor does not
-/// support, held while the user decides.
-struct UnsupportedFile {
-    game: &'static str,
-    bytes: Vec<u8>,
-    file_name: String,
-    path: Option<std::path::PathBuf>,
-}
-
 pub struct App {
     pub doc: Option<Doc>,
     pub screen: Screen,
@@ -231,7 +222,6 @@ pub struct App {
     error: Option<AppError>,
     toast: Option<Toast>,
     close_confirmed: bool,
-    unsupported: Option<UnsupportedFile>,
     shortcuts_open: bool,
     about_open: bool,
     /// The theme preference to install on the first frame, with the
@@ -268,7 +258,6 @@ impl App {
             error: None,
             toast: None,
             close_confirmed: false,
-            unsupported: None,
             shortcuts_open: false,
             about_open: false,
             initial_theme: Some(egui::ThemePreference::System),
@@ -339,28 +328,7 @@ impl App {
     }
 
     /// Load bytes as the new document. Returns whether it succeeded.
-    /// A save of an unsupported game asks first: opened as a supported
-    /// one it shows garbage, and saving that would ruin it.
     fn load_bytes(
-        &mut self,
-        ctx: &egui::Context,
-        bytes: Vec<u8>,
-        file_name: String,
-        path: Option<std::path::PathBuf>,
-    ) -> bool {
-        if let Some(game) = recognize_unsupported(&bytes) {
-            self.unsupported = Some(UnsupportedFile {
-                game,
-                bytes,
-                file_name,
-                path,
-            });
-            return false;
-        }
-        self.load_anyway(ctx, bytes, file_name, path)
-    }
-
-    fn load_anyway(
         &mut self,
         ctx: &egui::Context,
         bytes: Vec<u8>,
@@ -686,7 +654,6 @@ impl App {
         self.pending.is_some()
             || self.error.is_some()
             || self.history.pending_delete.is_some()
-            || self.unsupported.is_some()
             || shadow
     }
 
@@ -981,7 +948,7 @@ impl App {
                     ui.weak(card.root.display().to_string());
                     ui.add_space(4.0);
                     if card.saves.is_empty() {
-                        ui.label("No Gen 1 saves found on this card.");
+                        ui.label("No Pokémon saves found on this card.");
                         continue;
                     }
                     for save in &card.saves {
@@ -1136,38 +1103,6 @@ impl App {
             }
         }
 
-        if let Some(file) = &self.unsupported {
-            let mut open: Option<bool> = None;
-            let modal = egui::Modal::new(egui::Id::unique("unsupported_modal")).show(ctx, |ui| {
-                ui.set_max_width(420.0);
-                ui.heading(format!("This is a {} save", file.game));
-                ui.add_space(4.0);
-                ui.label(format!(
-                    "The editor can't edit that game yet. {} is untouched. Opened as {} it \
-                     shows nonsense, and saving that would damage it.",
-                    file.file_name,
-                    DEFAULT_GAME.label()
-                ));
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.add(theme::primary_button(ui, "Don't open")).clicked() {
-                        open = Some(false);
-                    }
-                    if ui.button("Open anyway").clicked() {
-                        open = Some(true);
-                    }
-                });
-            });
-            if modal.should_close() {
-                open = open.or(Some(false));
-            }
-            if let Some(open) = open {
-                if let (Some(file), true) = (self.unsupported.take(), open) {
-                    self.load_anyway(ctx, file.bytes, file.file_name, file.path);
-                }
-            }
-        }
-
         if let Some(message) = self.error.as_ref().map(|e| e.to_string()) {
             let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
             egui::Modal::new(egui::Id::unique("error_modal")).show(ctx, |ui| {
@@ -1192,9 +1127,10 @@ impl App {
         // first frame rewrites, so it matches index.html's SEO title;
         // native keeps the short form.
         #[cfg(not(target_arch = "wasm32"))]
-        const IDLE_TITLE: &str = "Pokémon SRM Editor — Gen 1 save editor";
+        const IDLE_TITLE: &str = "Pokémon SRM Editor — Gen 1 and 2 save editor";
         #[cfg(target_arch = "wasm32")]
-        const IDLE_TITLE: &str = "Pokémon SRM Editor — Gen 1 (Red/Blue/Yellow) Save Editor Online";
+        const IDLE_TITLE: &str =
+            "Pokémon SRM Editor — Red, Blue, Yellow, Gold, Silver and Crystal Save Editor";
         let title = match &self.doc {
             Some(doc) if doc.dirty => format!("*{} — Pokémon SRM Editor", doc.file_name),
             Some(doc) => format!("{} — Pokémon SRM Editor", doc.file_name),
@@ -1721,7 +1657,9 @@ mod tests {
         app.request(&ctx, PendingAction::New(Game::Gen1(GameVariant::Yellow)));
         app.resolve_pending(&ctx, true);
         let doc = app.doc.as_ref().expect("doc");
-        let Editor::Gen1(editor) = &doc.editor;
+        let Editor::Gen1(editor) = &doc.editor else {
+            panic!("a Gen 1 save");
+        };
         assert_eq!(editor.doc.variant, GameVariant::Yellow);
         assert!(!doc.dirty);
     }
@@ -2139,27 +2077,18 @@ mod tests {
         assert_eq!(doc.file_name, "dropped.sav");
     }
 
-    /// A blank file that carries the markers of a Gold/Silver save.
-    fn gold_like() -> Vec<u8> {
-        let mut bytes = vec![0u8; 0x8000];
-        bytes[0x2008] = 99;
-        bytes[0x2009] = 5;
-        bytes[0x2D69] = 5;
-        bytes[0x2D6B] = 127;
-        bytes
-    }
-
     #[test]
-    fn a_gen2_save_asks_before_opening() {
+    fn gen2_saves_open_edit_and_undo() {
         let ctx = egui::Context::default();
-        let mut app = App::new();
-        assert!(!app.load_bytes(&ctx, gold_like(), "gold.sav".into(), None));
-        assert!(app.doc.is_none());
-        assert!(app.any_modal_open());
-        let file = app.unsupported.take().expect("asked");
-        assert_eq!(file.game, "Pokémon Gold/Silver");
-        assert!(app.load_anyway(&ctx, file.bytes, file.file_name, file.path));
-        assert_eq!(app.doc.expect("opened").original, gold_like());
+        for game in Game::ALL.into_iter().filter(|g| g.generation() == 2) {
+            let mut app = App::new();
+            let bytes = Doc::new_empty(game).original;
+            assert!(app.load_bytes(&ctx, bytes.clone(), "gen2.sav".into(), None));
+            let doc = app.doc.as_mut().expect("opened");
+            assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+            assert_eq!(doc.editor.save().summary().badges, 0);
+            assert_eq!(doc.editor.save().to_bytes(), bytes);
+        }
     }
 
     /// The whole chrome with real clicks and keys: a quick action, the

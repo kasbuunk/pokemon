@@ -12,6 +12,7 @@ mod doc;
 mod editor;
 mod error;
 mod gen1;
+mod gen2;
 mod history;
 mod io;
 mod screens;
