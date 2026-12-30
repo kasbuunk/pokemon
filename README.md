@@ -1,10 +1,11 @@
-# Pokémon SRM Editor — Red/Blue/Yellow save editor (web + desktop)
+# Pokémon SRM Editor — save editor for Red/Blue/Yellow and Gold/Silver/Crystal (web + desktop)
 
 **[Open the web app →](https://kasbuunk.github.io/pokemon/)** — free, runs
 entirely in your browser; your save file never leaves your device.
 
-Pokémon SRM Editor is a save editor for the Generation 1 Pokémon games —
-**Red, Blue and Yellow**. It opens the battery save files (`.srm` or `.sav`,
+Pokémon SRM Editor is a save editor for the Pokémon games of Generation 1 —
+**Red, Blue and Yellow** — and Generation 2 — **Gold, Silver and Crystal**
+(the international releases). It opens the battery save files (`.srm` or `.sav`,
 raw 32 KiB SRAM dumps) written by emulators and flash carts, including
 RetroArch/Gambatte, the Miyoo Mini and other OnionOS handhelds, the Analogue
 Pocket, and real cartridges dumped to a file. Use it online in any browser, or
@@ -18,11 +19,14 @@ formerly known as *pksave*.
   and PC items, the full Pokédex, daycare, Hall of Fame, event flags —
   including every battled-trainer flag, by their pokered names — missable
   objects, hidden items, fly-unlocked towns, and a raw hex view for the rest.
-- **Party and all 12 PC boxes on one screen**: drag and drop Pokémon between
+- **Party and all PC boxes on one screen**: drag and drop Pokémon between
   party and boxes (or right-click / use buttons), reorder, move across boxes,
   swap in place, daycare in and out. Every Pokémon field is editable: species,
   level/EXP, moves, PP + PP Ups, DVs, stat experience, status, types, catch
   rate, OT, nicknames, calculated stats.
+- **What Gold, Silver and Crystal added**: held items and mail, happiness,
+  Pokérus, eggs, gender, shininess, Unown letters, Hidden Power, the four bag
+  pockets, Kanto badges, the Pokégear, and Crystal's caught data and GS Ball.
 - **No in-game surprises**: fields the game recomputes (a box Pokémon's level
   and stats derive from *experience* on withdrawal) are marked, previewed
   ("on withdraw: Lv.50 — …") and kept coherent — editing a box Pokémon's
@@ -32,7 +36,7 @@ formerly known as *pksave*.
 - **Works on a phone**, in dark and light.
 - **Save version history** with diffs and one-click restore.
 - **OnionOS/Miyoo SD-card discovery** (desktop): insert the card and your
-  Gen 1 saves are found and offered automatically.
+  saves are found and offered automatically.
 
 ## Screenshots
 
@@ -44,6 +48,10 @@ formerly known as *pksave*.
 the detail editor panel:
 
 ![Pokémon storage screen with a populated party and box](docs/screenshots/storage.png)
+
+The same screen for Crystal, with held items, shininess and Hidden Power:
+
+![Pokémon storage screen of a Crystal save, editing a shiny Gyarados](docs/screenshots/storage-gen2.png)
 
 **Hex editor** — the raw save with every region color-coded (party, current box
 working copy, box banks, checksum bytes), offset jump and in-place editing:
@@ -60,7 +68,8 @@ anywhere into the window:
 ### What is an .srm file?
 
 The battery-backed save RAM of a Game Boy cartridge, dumped to a file. For
-Gen 1 Pokémon games it is exactly 32,768 bytes. Emulators (RetroArch/Gambatte,
+the Gen 1 and Gen 2 Pokémon games it is 32,768 bytes, sometimes followed by a
+few bytes for the clock. Emulators (RetroArch/Gambatte,
 SameBoy, mGBA, …) write it next to the ROM as `<game>.srm` or `<game>.sav`;
 handhelds like the Miyoo Mini keep it on the SD card. Both extensions are the
 same format and this editor opens either.
@@ -79,8 +88,8 @@ The editor is built around not corrupting files:
   choose to modify or repair it.
 - **Nothing is uploaded.** The web app runs in your browser, and its content
   security policy makes the browser refuse connections to any other site.
-- **Recognizes saves it can't edit.** A Gold, Silver or Crystal save is
-  pointed out before it opens, instead of showing up as garbage.
+- **Recognizes the game** by the checksum in the file, so a Crystal save is
+  never edited as if it were Red.
 - **Warn, never refuse.** A diagnostics catalogue (stable codes, byte spans)
   reports checksum mismatches, invalid species/levels/BCD/terminators, stale
   box copies, level/experience mismatches, and more — without blocking you
@@ -93,7 +102,18 @@ The editor is built around not corrupting files:
   to retail, pinned by SHA), boots editor-produced saves in a headless
   emulator (PyBoy), and asserts the game engine accepts them and reads the
   exact values back from memory — including surviving in the overworld, not
-  just passing the checksum screen.
+  just passing the checksum screen. Gold, Silver and Crystal get the same
+  treatment, built from [pret/pokegold](https://github.com/pret/pokegold) and
+  [pret/pokecrystal](https://github.com/pret/pokecrystal).
+
+### What should I know about Gold, Silver and Crystal?
+
+- Gold and Silver share one save format, so the editor shows them as one game.
+- Two Pokémon you put in the Day-Care with the editor do not breed yet. Take
+  one out and bring it back in the game first.
+- After moving to another place with the editor, people and objects are missing
+  until you leave the map and come back.
+- Japanese and Korean versions use another format and are not supported.
 
 ### Does it work with Pokémon Yellow? With the Miyoo Mini?
 
@@ -155,7 +175,7 @@ elsewhere via `sysinfo`). When an OnionOS/Miyoo Mini SD card appears —
 recognized by its root markers (`.tmp_update/`, `Saves/CurrentProfile/`,
 `miyoo/`, …), never by volume name — it scans every profile's
 `Saves/<profile>/saves/Gambatte/*.srm` (plus the legacy
-`RetroArch/.retroarch/saves/` path), previews the Gen 1 saves it finds
+`RetroArch/.retroarch/saves/` path), previews the saves it finds
 and offers them in an "SD card saves" panel. Opening and saving use the
 regular flows (timestamped `.bak` beside the file, fsync before the
 "safe to eject" note). If a save state shadows the battery save (OnionOS
@@ -189,6 +209,8 @@ POKERED_ROM=$PWD/pokered/pokered.gbc POKERED_SYM=$PWD/pokered/pokered.sym \
   python -m pytest e2e -v
 ```
 
+For Gold, Silver and Crystal, see [e2e/README.md](e2e/README.md).
+
 ## Format ground truth
 
 Offsets and structures are documented in [docs/FORMAT.md](docs/FORMAT.md) and
@@ -197,7 +219,8 @@ the single source of truth in code; `cargo xtask gen-offsets-check` re-derives
 every constant from the ROM build's symbol file, and `cargo xtask gen-tables`
 regenerates all static data tables (species/base stats/index↔dex mapping,
 moves, items, types, event-flag names, maps) from the pinned checkout — CI
-fails if either drifts.
+fails if either drifts. Gen 2 works the same way, with `gen2/offsets.rs` and
+`cargo xtask gen2-offsets-check`.
 
 ## Workspace layout
 
@@ -208,14 +231,16 @@ fails if either drifts.
 | `crates/xtask` | Dev tooling: table generation, offset verification, e2e fixture generation. |
 | `e2e/` | PyBoy harness booting fixtures in the real game. |
 
-The core is namespaced under `pksave::gen1` behind a minimal `SaveGame` trait,
-so later generations can be added alongside without touching Gen 1 code.
+The core has a module per generation, `pksave::gen1` and `pksave::gen2`,
+behind a minimal `SaveGame` trait.
 (The crates keep the original *pksave* name; only the product was renamed.)
 
 ## Sources
 
 - [pret/pokered](https://github.com/pret/pokered) — the authoritative
   disassembly (pinned commit in `crates/xtask/src/pins.rs`)
+- [pret/pokegold](https://github.com/pret/pokegold) and
+  [pret/pokecrystal](https://github.com/pret/pokecrystal) — the same for Gen 2
 - Bulbapedia: *Save data structure (Generation I)*, *Pokémon data structure
   (Generation I)*, *Character encoding (Generation I)*
 - PKHeX's Gen 1 handling informed the in-place-editing safety model

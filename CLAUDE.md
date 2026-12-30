@@ -60,6 +60,8 @@ insurance.
   mismatch broke CI once). When referencing WRAM labels (e2e manifests,
   docs), read the pinned checkout's `ram/wram.asm`; never quote symbol
   names from memory.
+- Gen 2 (Gold/Silver/Crystal) lives in `gen2/` modules next to `gen1/`; see
+  "Generations" in `HANDOFF.md`. Ground truth: pinned pokegold/pokecrystal.
 - Verification bar for any change: `cargo test --workspace`,
   `cargo clippy --workspace --all-targets -- -D warnings`, the same
   clippy for `--target wasm32-unknown-unknown` (app + core), and
