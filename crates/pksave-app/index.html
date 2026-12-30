@@ -3,6 +3,8 @@
 
 <head>
     <meta charset="utf-8" />
+    <!-- CSP: filled in by csp.pl in release builds. -->
+    <meta name="referrer" content="no-referrer" />
     <title>Pokémon SRM Editor — Gen 1 (Red/Blue/Yellow) Save Editor Online</title>
     <meta name="description"
         content="Free save editor for Pokémon Red, Blue and Yellow (.srm / .sav files). Edit party, PC boxes, items, badges and Pokédex in your browser — files never leave your device." />
@@ -16,7 +18,7 @@
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23e84b4b'/%3E%3Cpath d='M1 8a7 7 0 0 0 14 0z' fill='%23f4f4f4'/%3E%3Crect x='1' y='7.2' width='14' height='1.6' fill='%23303030'/%3E%3Ccircle cx='8' cy='8' r='2.2' fill='%23f4f4f4' stroke='%23303030'/%3E%3C/svg%3E" />
     <link rel="apple-touch-icon" href="icon-192.png" />
     <link rel="manifest" href="manifest.json" />
-    <meta name="theme-color" content="#202020" />
+    <meta name="theme-color" content="#14161c" />
 
     <!-- Open Graph / Twitter cards (og:image must be absolute). -->
     <meta property="og:type" content="website" />
@@ -72,12 +74,12 @@
         }
 
         body {
-            background: #202020;
+            background: #14161c;
         }
 
         @media (prefers-color-scheme: light) {
             body {
-                background: #f0f0f0;
+                background: #f3f4f8;
             }
         }
 

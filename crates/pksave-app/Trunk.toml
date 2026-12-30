@@ -7,3 +7,8 @@ target = "index.html"
 # Local dev: `trunk serve` in this directory.
 addresses = ["127.0.0.1"]
 port = 8080
+
+[[hooks]]
+stage = "post_build"
+command = "perl"
+command_arguments = ["csp.pl"]
