@@ -1,20 +1,18 @@
-//! Application state: the loaded document, screen routing, menu/status
+//! Application state: screen routing, menu/status
 //! bars, modals and the unsaved-changes guards.
 
-use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 
-use pksave::gen1::detect::detect_variant;
-use pksave::gen1::save::{changed_ranges, GameVariant, SaveFile};
-use pksave::{Diagnostic, Severity};
+use pksave::{changed_ranges, Game};
 
+use crate::doc::Doc;
 use crate::error::AppError;
 use crate::history::{
     self, BlobPurpose, HistoryEvent, HistorySettings, HistoryStore, Origin, VersionRow,
 };
 use crate::io::{self, IoEvent, SaveHistory, SaveRequest};
-use crate::screens::{self, history::HistoryAction};
+use crate::screens::{self, history::HistoryAction, Screen};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sdcard;
 
@@ -38,242 +36,20 @@ const SHORTCUT_SAVE: egui::KeyboardShortcut =
 const SHORTCUT_NEW: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::N);
 
+/// What the New shortcut creates.
+const DEFAULT_GAME: Game = Game::ALL[0];
+
 /// How long a save-confirmation toast stays in the status bar.
 const TOAST_SECONDS: f64 = 8.0;
 
 /// Preset when the user turns on the max-versions limit.
 const DEFAULT_MAX_VERSIONS: usize = 50;
 
-/// The navigable screens, in sidebar order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Screen {
-    Overview,
-    Trainer,
-    Pokemon,
-    Items,
-    Pokedex,
-    Flags,
-    Map,
-    HallOfFame,
-    Hex,
-    History,
-}
-
-impl Screen {
-    pub const ALL: [Screen; 10] = [
-        Screen::Overview,
-        Screen::Trainer,
-        Screen::Pokemon,
-        Screen::Items,
-        Screen::Pokedex,
-        Screen::Flags,
-        Screen::Map,
-        Screen::HallOfFame,
-        Screen::Hex,
-        Screen::History,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Screen::Overview => "Overview",
-            Screen::Trainer => "Trainer",
-            Screen::Pokemon => "Pokémon",
-            Screen::Items => "Items",
-            Screen::Pokedex => "Pokédex",
-            Screen::Flags => "Flags",
-            Screen::Map => "Map",
-            Screen::HallOfFame => "Hall of Fame",
-            Screen::Hex => "Hex",
-            Screen::History => "History",
-        }
-    }
-}
-
-/// Which screen a diagnostic most concerns (drives the sidebar badges).
-pub fn screen_for_diagnostic(diag: &Diagnostic) -> Screen {
-    use pksave::gen1::offsets;
-    let span_start = diag.span.as_ref().map(|s| s.start);
-    match diag.code {
-        c if c.starts_with("W-CHECKSUM") || c == "I-CHECKSUM-PINNED" => Screen::Hex,
-        c if c.starts_with("W-ITEMS") => Screen::Items,
-        "W-PARTY-COUNT" | "W-PARTY-SENTINEL" | "W-LEVEL-RANGE" | "W-LEVEL-EXP-MISMATCH" => {
-            Screen::Pokemon
-        }
-        "W-SPECIES-INVALID" => {
-            // Party slot, daycare mon or box slot: route by span.
-            match span_start {
-                Some(at) if (offsets::PARTY..offsets::PARTY + offsets::PARTY_LEN).contains(&at) => {
-                    Screen::Pokemon
-                }
-                _ => Screen::Overview,
-            }
-        }
-        c if c.starts_with("W-BOX") => Screen::Pokemon,
-        "W-BCD-MONEY" | "W-BCD-COINS" => Screen::Trainer,
-        "W-TEXT-UNTERMINATED" => match span_start {
-            Some(at) if at >= offsets::PARTY => Screen::Pokemon,
-            _ => Screen::Trainer,
-        },
-        "W-DEX-RANGE" => Screen::Pokedex,
-        "W-MAP-UNKNOWN" => Screen::Map,
-        _ => Screen::Overview,
-    }
-}
-
-/// A loaded save plus everything derived from it.
-pub struct Doc {
-    /// The bytes as loaded (or as last saved) — the dirty baseline.
-    pub original: Vec<u8>,
-    /// The bytes exactly as opened, never rebaselined by a save: the
-    /// "Download original / Save copy of original" payload, so the
-    /// pristine file stays recoverable for the whole session.
-    pub loaded_original: Vec<u8>,
-    pub save: SaveFile,
-    pub file_name: String,
-    /// Native: where the file was opened from (backup target on save).
-    pub path: Option<std::path::PathBuf>,
-    pub variant: GameVariant,
-    pub diagnostics: Vec<Diagnostic>,
-    /// `changed_ranges(original, serialized)`, cached.
-    pub changed: Vec<Range<usize>>,
-    pub dirty: bool,
-    /// `save.to_bytes()`, cached — recomputed by [`Doc::end_frame`] after
-    /// a [`Doc::touch`], so per-frame consumers (the hex view) don't
-    /// serialize the whole buffer every frame.
-    serialized: Vec<u8>,
-    touched: bool,
-}
-
-impl Doc {
-    pub fn from_bytes(
-        bytes: Vec<u8>,
-        file_name: String,
-        path: Option<std::path::PathBuf>,
-    ) -> Result<Doc, pksave::gen1::save::LoadError> {
-        let save = SaveFile::from_bytes(bytes.clone())?;
-        let variant = detect_variant(&save);
-        // Genuinely bad checksums in the file as opened must warn.
-        let diagnostics = save.diagnostics();
-        Ok(Doc {
-            original: bytes.clone(),
-            loaded_original: bytes.clone(),
-            save,
-            file_name,
-            path,
-            variant,
-            diagnostics,
-            changed: Vec::new(),
-            dirty: false,
-            serialized: bytes,
-            touched: false,
-        })
-    }
-
-    pub fn new_empty(variant: GameVariant) -> Doc {
-        let save = SaveFile::new_empty(variant);
-        let bytes = save.to_bytes();
-        Doc {
-            original: bytes.clone(),
-            loaded_original: bytes.clone(),
-            diagnostics: serialized_diagnostics(&save, &bytes),
-            save,
-            file_name: "new.sav".to_owned(),
-            path: None,
-            variant,
-            changed: Vec::new(),
-            dirty: false,
-            serialized: bytes,
-            touched: false,
-        }
-    }
-
-    /// Record that an edit happened this frame; the expensive dirty/
-    /// diagnostics recomputation is deferred to [`Doc::end_frame`] so it
-    /// runs at most once per frame.
-    pub fn touch(&mut self) {
-        self.touched = true;
-    }
-
-    /// Recompute derived state if (and only if) something was touched
-    /// this frame. Returns whether a recomputation happened.
-    pub fn end_frame(&mut self) -> bool {
-        if !self.touched {
-            return false;
-        }
-        self.touched = false;
-        self.refresh();
-        true
-    }
-
-    /// The bytes exactly as they would be saved (checksums included),
-    /// cached — see [`Doc::end_frame`].
-    pub fn serialized(&self) -> &[u8] {
-        &self.serialized
-    }
-
-    fn refresh(&mut self) {
-        self.serialized = self.save.to_bytes();
-        self.changed = changed_ranges(&self.original, &self.serialized);
-        self.dirty = !self.changed.is_empty();
-        self.diagnostics = serialized_diagnostics(&self.save, &self.serialized);
-    }
-
-    /// The edited bytes become the new baseline (after a successful save).
-    pub fn mark_saved(&mut self) {
-        self.original = self.save.to_bytes();
-        self.refresh();
-    }
-
-    /// Throw away all edits and reload from the baseline bytes.
-    pub fn revert(&mut self) {
-        if let Ok(save) = SaveFile::from_bytes(self.original.clone()) {
-            self.save = save;
-        }
-        self.refresh();
-    }
-
-    pub fn warning_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|d| d.severity >= Severity::Warning)
-            .count()
-    }
-
-    pub fn badge_count(&self, screen: Screen) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|d| d.severity >= Severity::Warning && screen_for_diagnostic(d) == screen)
-            .count()
-    }
-}
-
-/// Diagnostics of the save *as it would be written*. The live buffer's
-/// stored checksums are only recomputed at `to_bytes()`, so diagnosing
-/// the live `SaveFile` would raise W-CHECKSUM-* after every routine edit
-/// even though the saved file will be fine. Instead the serialized bytes
-/// are reparsed and the live save's checksum pins are re-applied, so
-/// deliberately pinned mismatches (and I-CHECKSUM-PINNED) still surface.
-fn serialized_diagnostics(save: &SaveFile, serialized: &[u8]) -> Vec<Diagnostic> {
-    match SaveFile::from_bytes(serialized.to_vec()) {
-        Ok(mut reparsed) => {
-            for region in pksave::gen1::checksum::Region::ALL {
-                if let Some(value) = save.checksum_override(region) {
-                    reparsed.set_checksum_override(region, value);
-                }
-            }
-            reparsed.diagnostics()
-        }
-        // The serialized buffer always reparses (same length as the
-        // loaded one); fall back to the live buffer if that ever changes.
-        Err(_) => save.diagnostics(),
-    }
-}
-
 /// A destructive action awaiting confirmation while the document is dirty.
 #[derive(Clone, PartialEq, Eq)]
 enum PendingAction {
     Open,
-    New(GameVariant),
+    New(Game),
     Revert,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Close,
@@ -729,11 +505,8 @@ impl App {
     /// baseline; nothing is written until the user saves.
     fn finish_restore(&mut self, now: f64, id: u64, bytes: Vec<u8>) {
         let Some(doc) = &mut self.doc else { return };
-        match SaveFile::from_bytes(bytes) {
-            Ok(save) => {
-                doc.save = save;
-                doc.touch();
-                doc.end_frame();
+        match doc.replace_save(bytes) {
+            Ok(()) => {
                 publish_dirty(doc.dirty);
                 self.history.restore_parent = Some(id);
                 self.show_toast(
@@ -753,7 +526,7 @@ impl App {
         self.ui.history.diff = Some(screens::history::DiffView {
             id,
             byte_count: ranges.iter().map(|r| r.len()).sum(),
-            lines: history::spans::describe(&ranges),
+            lines: history::spans::describe(doc.editor.field_spans(), &ranges),
         });
         self.screen = Screen::History;
     }
@@ -919,9 +692,9 @@ impl App {
                     io::spawn_open(self.io_tx.clone(), ctx.clone());
                 }
             }
-            PendingAction::New(variant) => {
+            PendingAction::New(game) => {
                 publish_dirty(false);
-                self.doc = Some(Doc::new_empty(variant));
+                self.doc = Some(Doc::new_empty(game));
                 self.ui = screens::ScreenState::default();
                 self.screen = Screen::Overview;
                 self.history.reset_for_new_doc();
@@ -976,7 +749,7 @@ impl App {
         let request = SaveRequest {
             default_file_name: doc.file_name.clone(),
             bytes: if primary {
-                doc.save.to_bytes()
+                doc.editor.save().to_bytes()
             } else {
                 // The bytes as opened — never rebaselined by a save, so
                 // "Download original" keeps its meaning after saving.
@@ -998,7 +771,7 @@ impl App {
             self.start_save(ctx, true);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_NEW)) {
-            self.request(ctx, PendingAction::New(GameVariant::RedBlue));
+            self.request(ctx, PendingAction::New(DEFAULT_GAME));
         }
     }
 
@@ -1008,17 +781,14 @@ impl App {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
                     ui.menu_button("New", |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new("Red / Blue")
-                                    .shortcut_text(ctx.format_shortcut(&SHORTCUT_NEW)),
-                            )
-                            .clicked()
-                        {
-                            self.request(ctx, PendingAction::New(GameVariant::RedBlue));
-                        }
-                        if ui.button("Yellow").clicked() {
-                            self.request(ctx, PendingAction::New(GameVariant::Yellow));
+                        for game in Game::ALL {
+                            let mut button = egui::Button::new(game.label());
+                            if game == DEFAULT_GAME {
+                                button = button.shortcut_text(ctx.format_shortcut(&SHORTCUT_NEW));
+                            }
+                            if ui.add(button).clicked() {
+                                self.request(ctx, PendingAction::New(game));
+                            }
                         }
                     });
                     if ui
@@ -1082,14 +852,10 @@ impl App {
                     ui.menu_button("Repair", |ui| {
                         if ui
                             .button("Fix all checksums now")
-                            .on_hover_text(
-                                "Recompute and store all 15 checksums (also unpinning any \
-                                 hand-edited checksum bytes), repairing a file that was \
-                                 already corrupt on load",
-                            )
+                            .on_hover_text(doc.editor.repair_hint())
                             .clicked()
                         {
-                            doc.save.fix_checksums();
+                            doc.editor.save_mut().fix_checksums();
                             doc.touch();
                         }
                     });
@@ -1158,12 +924,7 @@ impl App {
                         }
                         ui.label(&doc.file_name);
                         ui.separator();
-                        ui.label("Variant:");
-                        let variant_hover = "Label only — the save layout is identical";
-                        ui.selectable_value(&mut doc.variant, GameVariant::RedBlue, "Red/Blue")
-                            .on_hover_text(variant_hover);
-                        ui.selectable_value(&mut doc.variant, GameVariant::Yellow, "Yellow")
-                            .on_hover_text(variant_hover);
+                        doc.editor.variant_selector(ui);
                         ui.separator();
                         let warnings = doc.warning_count();
                         if warnings == 0 {
@@ -1175,7 +936,7 @@ impl App {
                             }
                         }
                         ui.separator();
-                        ui.label(doc.save.game_label());
+                        ui.label(doc.editor.save().game_label());
                     }
                     None => {
                         ui.label("No file loaded — File -> Open, or drop a .sav here");
@@ -1277,7 +1038,9 @@ impl App {
 
     fn side_panel(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = &self.doc else { return };
-        let badges: Vec<(Screen, usize)> = Screen::ALL
+        let badges: Vec<(Screen, usize)> = doc
+            .editor
+            .screens()
             .iter()
             .map(|&s| (s, doc.badge_count(s)))
             .collect();
@@ -1314,14 +1077,6 @@ impl App {
             };
             let mut goto: Option<(Screen, usize)> = None;
             match self.screen {
-                Screen::Overview => screens::overview::ui(ui, doc, &mut goto),
-                Screen::Trainer => screens::trainer::ui(ui, doc),
-                Screen::Pokemon => screens::storage::ui(ui, doc, &mut self.ui.storage),
-                Screen::Items => screens::items::ui(ui, doc, &mut self.ui.items),
-                Screen::Pokedex => screens::pokedex::ui(ui, doc, &mut self.ui.pokedex),
-                Screen::Flags => screens::flags::ui(ui, doc, &mut self.ui.flags),
-                Screen::Map => screens::map::ui(ui, doc, &mut self.ui.map),
-                Screen::HallOfFame => screens::hof::ui(ui, doc, &mut self.ui.hof),
                 Screen::Hex => screens::hex::ui(ui, doc, &mut self.ui.hex),
                 Screen::History => screens::history::ui(
                     ui,
@@ -1330,6 +1085,12 @@ impl App {
                     self.history.settings.enabled,
                     &mut history_actions,
                 ),
+                screen => {
+                    doc.editor.ui(ui, screen, &doc.diagnostics);
+                    if screen == Screen::Overview {
+                        screens::diagnostics::ui(ui, &doc.diagnostics, &mut goto);
+                    }
+                }
             }
             if let Some((screen, offset)) = goto {
                 self.screen = screen;
@@ -1381,11 +1142,10 @@ impl App {
                 if ui.button("📂 Open a save file…").clicked() {
                     self.request(ctx, PendingAction::Open);
                 }
-                if ui.button("✚ New Red/Blue").clicked() {
-                    self.request(ctx, PendingAction::New(GameVariant::RedBlue));
-                }
-                if ui.button("✚ New Yellow").clicked() {
-                    self.request(ctx, PendingAction::New(GameVariant::Yellow));
+                for game in Game::ALL {
+                    if ui.button(format!("✚ New {}", game.label())).clicked() {
+                        self.request(ctx, PendingAction::New(game));
+                    }
                 }
             });
             ui.add_space(12.0);
@@ -1664,154 +1424,14 @@ impl eframe::App for App {
 
 #[cfg(test)]
 mod tests {
+    use pksave::gen1::save::{GameVariant, SaveFile};
+
     use super::*;
+    use crate::doc::gen1_save;
+    use crate::editor::Editor;
 
     fn empty_doc() -> Doc {
-        Doc::new_empty(GameVariant::RedBlue)
-    }
-
-    #[test]
-    fn end_frame_is_a_no_op_without_a_touch() {
-        let mut doc = empty_doc();
-        assert!(!doc.end_frame());
-        assert!(!doc.dirty);
-    }
-
-    #[test]
-    fn touch_then_end_frame_recomputes_dirty_once() {
-        let mut doc = empty_doc();
-        doc.save.set_player_id(0x1234);
-        doc.touch();
-        assert!(!doc.dirty, "dirty is deferred until end_frame");
-        assert!(doc.end_frame());
-        assert!(doc.dirty);
-        assert!(!doc.changed.is_empty());
-        // The throttle resets: no touch, no recompute.
-        assert!(!doc.end_frame());
-    }
-
-    #[test]
-    fn serialized_cache_tracks_touches() {
-        let mut doc = empty_doc();
-        assert_eq!(doc.serialized(), doc.original.as_slice());
-        doc.save.set_player_id(0xBEEF);
-        // Stale until end_frame.
-        assert_eq!(doc.serialized(), doc.original.as_slice());
-        doc.touch();
-        doc.end_frame();
-        assert_eq!(doc.serialized(), doc.save.to_bytes().as_slice());
-        assert_ne!(doc.serialized(), doc.original.as_slice());
-    }
-
-    #[test]
-    fn mark_saved_clears_dirty() {
-        let mut doc = empty_doc();
-        doc.save.set_player_id(0x1234);
-        doc.touch();
-        doc.end_frame();
-        assert!(doc.dirty);
-        doc.mark_saved();
-        assert!(!doc.dirty);
-        assert!(doc.changed.is_empty());
-    }
-
-    #[test]
-    fn revert_restores_the_baseline() {
-        let mut doc = empty_doc();
-        let before = doc.save.to_bytes();
-        doc.save.set_badges(0xFF);
-        doc.touch();
-        doc.end_frame();
-        assert!(doc.dirty);
-        doc.revert();
-        assert!(!doc.dirty);
-        assert_eq!(doc.save.to_bytes(), before);
-    }
-
-    #[test]
-    fn diagnostics_route_to_screens() {
-        let zeroed = SaveFile::from_bytes(vec![0u8; 0x8000]).expect("valid length");
-        let diags = zeroed.diagnostics();
-        assert!(!diags.is_empty());
-        for d in &diags {
-            // Every diagnostic maps to some screen without panicking.
-            let _ = screen_for_diagnostic(d);
-        }
-        let checksum = diags
-            .iter()
-            .find(|d| d.code.starts_with("W-CHECKSUM"))
-            .expect("zeroed save has checksum warnings");
-        assert_eq!(screen_for_diagnostic(checksum), Screen::Hex);
-    }
-
-    #[test]
-    fn routine_edit_raises_no_checksum_warnings() {
-        // The live buffer's stored checksums are only recomputed at
-        // to_bytes(); diagnostics must reflect the file as it would be
-        // saved, not the transient mismatch.
-        let mut doc = empty_doc();
-        assert_eq!(doc.warning_count(), 0, "fresh file is clean");
-        doc.save.set_money(123_456).expect("money in range");
-        doc.touch();
-        doc.end_frame();
-        assert!(doc.dirty);
-        assert_eq!(
-            doc.warning_count(),
-            0,
-            "a routine edit must not warn: {:?}",
-            doc.diagnostics
-        );
-    }
-
-    #[test]
-    fn corrupt_on_disk_checksums_still_warn() {
-        let mut bytes = valid_save_bytes();
-        bytes[pksave::gen1::offsets::MAIN_CHECKSUM] ^= 0xFF;
-        let doc = Doc::from_bytes(bytes, "corrupt.sav".into(), None).expect("loads");
-        assert!(
-            doc.diagnostics.iter().any(|d| d.code == "W-CHECKSUM-MAIN"),
-            "genuinely bad checksum on disk must warn: {:?}",
-            doc.diagnostics
-        );
-    }
-
-    #[test]
-    fn pinned_checksum_mismatch_still_warns_after_edits() {
-        let mut doc = empty_doc();
-        // Deliberately pin a wrong main checksum, then make an edit.
-        let good = doc.save.to_bytes()[pksave::gen1::offsets::MAIN_CHECKSUM];
-        doc.save
-            .set_checksum_override(pksave::gen1::checksum::Region::Main, good ^ 0xFF);
-        doc.save.set_money(999).expect("money in range");
-        doc.touch();
-        doc.end_frame();
-        assert!(
-            doc.diagnostics.iter().any(|d| d.code == "W-CHECKSUM-MAIN"),
-            "pinned mismatch surfaces: {:?}",
-            doc.diagnostics
-        );
-        assert!(
-            doc.diagnostics
-                .iter()
-                .any(|d| d.code == "I-CHECKSUM-PINNED"),
-            "pin is reported: {:?}",
-            doc.diagnostics
-        );
-    }
-
-    #[test]
-    fn loaded_original_survives_mark_saved() {
-        let bytes = valid_save_bytes();
-        let mut doc = Doc::from_bytes(bytes.clone(), "poke.sav".into(), None).expect("loads");
-        doc.save.set_player_id(0xBEEF);
-        doc.touch();
-        doc.end_frame();
-        doc.mark_saved();
-        assert_ne!(doc.original, bytes, "the dirty baseline rebaselined");
-        assert_eq!(
-            doc.loaded_original, bytes,
-            "the download-original payload never rebaselines"
-        );
+        Doc::new_empty(DEFAULT_GAME)
     }
 
     #[test]
@@ -1832,7 +1452,7 @@ mod tests {
     fn confirm_headings_name_the_pending_action() {
         assert_eq!(PendingAction::Open.confirm_heading(), "Open another file?");
         assert_eq!(
-            PendingAction::New(GameVariant::RedBlue).confirm_heading(),
+            PendingAction::New(DEFAULT_GAME).confirm_heading(),
             "Create a new file?"
         );
         assert_eq!(
@@ -1843,14 +1463,6 @@ mod tests {
             dropped_action("x.sav").confirm_heading(),
             "Load the dropped file?"
         );
-    }
-
-    #[test]
-    fn badge_counts_sum_to_warning_count() {
-        let bytes = vec![0u8; 0x8000];
-        let doc = Doc::from_bytes(bytes, "z.sav".into(), None).expect("valid length");
-        let sum: usize = Screen::ALL.iter().map(|&s| doc.badge_count(s)).sum();
-        assert_eq!(sum, doc.warning_count());
     }
 
     // ---- io-event flow (J1) ----
@@ -1921,7 +1533,7 @@ mod tests {
     fn saved_event_rebaselines_updates_path_and_toasts() {
         let mut app = App::new();
         let mut doc = empty_doc();
-        doc.save.set_player_id(0xABCD);
+        gen1_save(&mut doc).set_player_id(0xABCD);
         doc.touch();
         doc.end_frame();
         assert!(doc.dirty);
@@ -1955,7 +1567,7 @@ mod tests {
     fn non_primary_save_keeps_baseline_and_name() {
         let mut app = App::new();
         let mut doc = empty_doc();
-        doc.save.set_player_id(0xABCD);
+        gen1_save(&mut doc).set_player_id(0xABCD);
         doc.touch();
         doc.end_frame();
         app.doc = Some(doc);
@@ -2165,7 +1777,7 @@ mod tests {
 
     fn make_dirty(app: &mut App) {
         let doc = app.doc.as_mut().expect("doc");
-        doc.save.set_player_id(0x7777);
+        gen1_save(doc).set_player_id(0x7777);
         doc.touch();
         doc.end_frame();
         assert!(doc.dirty);
@@ -2238,7 +1850,7 @@ mod tests {
         app.resolve_pending(&ctx, true);
         let doc = app.doc.as_ref().expect("doc");
         assert!(!doc.dirty);
-        assert_eq!(doc.save.to_bytes(), baseline);
+        assert_eq!(doc.editor.save().to_bytes(), baseline);
     }
 
     #[test]
@@ -2247,10 +1859,11 @@ mod tests {
         let mut app = App::new();
         app.doc = Some(empty_doc());
         make_dirty(&mut app);
-        app.request(&ctx, PendingAction::New(GameVariant::Yellow));
+        app.request(&ctx, PendingAction::New(Game::Gen1(GameVariant::Yellow)));
         app.resolve_pending(&ctx, true);
         let doc = app.doc.as_ref().expect("doc");
-        assert_eq!(doc.variant, GameVariant::Yellow);
+        let Editor::Gen1(editor) = &doc.editor;
+        assert_eq!(editor.doc.variant, GameVariant::Yellow);
         assert!(!doc.dirty);
     }
 
@@ -2426,7 +2039,11 @@ mod tests {
 
         let doc = app.doc.as_ref().expect("doc");
         assert!(doc.dirty, "restore turns the dirty flag on");
-        assert_eq!(doc.save.to_bytes(), blob, "buffer is the restored version");
+        assert_eq!(
+            doc.editor.save().to_bytes(),
+            blob,
+            "buffer is the restored version"
+        );
         assert_eq!(app.history.restore_parent, Some(5));
         let toast = app.toast.as_ref().expect("toast");
         assert!(toast.message.contains("Version 5 loaded"));
@@ -2477,7 +2094,9 @@ mod tests {
         let mut app = App::new();
         let mut doc = empty_doc();
         // Give the current buffer more money than the snapshot.
-        doc.save.set_money(123_456).expect("money in range");
+        gen1_save(&mut doc)
+            .set_money(123_456)
+            .expect("money in range");
         doc.touch();
         doc.end_frame();
         let snapshot = SaveFile::new_empty(GameVariant::RedBlue).to_bytes();
@@ -2556,10 +2175,10 @@ mod tests {
 
         // Save through the (post-dialog) io flow, as spawn_save would.
         let mut doc = app.doc.take().expect("doc");
-        doc.save.set_badges(0x01);
+        gen1_save(&mut doc).set_badges(0x01);
         doc.touch();
         doc.end_frame();
-        let bytes = doc.save.to_bytes();
+        let bytes = doc.editor.save().to_bytes();
         app.doc = Some(doc);
         let event = io::write_picked(
             &path,
@@ -2591,7 +2210,7 @@ mod tests {
         app.poll_history(&ctx, 3.0);
         assert_eq!(app.history.restore_parent, Some(1));
         assert_eq!(
-            app.doc.as_ref().expect("doc").save.to_bytes(),
+            app.doc.as_ref().expect("doc").editor.save().to_bytes(),
             bytes,
             "buffer holds the restored snapshot"
         );

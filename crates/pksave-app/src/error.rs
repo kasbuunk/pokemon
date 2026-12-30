@@ -51,7 +51,7 @@ pub enum AppError {
          (or drag and drop a save file onto the window)"
     )]
     NoDialogBackend,
-    /// The bytes could not be parsed as a Gen 1 save.
+    /// The bytes could not be parsed as a supported save.
     #[error(transparent)]
-    Load(#[from] pksave::gen1::save::LoadError),
+    Load(#[from] pksave::LoadError),
 }

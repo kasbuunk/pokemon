@@ -3,9 +3,8 @@
 //! click-to-edit.
 
 use egui_extras::{Column, TableBuilder};
-use pksave::gen1::offsets;
 
-use crate::app::Doc;
+use crate::doc::Doc;
 
 const BYTES_PER_ROW: usize = 16;
 
@@ -26,7 +25,8 @@ impl HexState {
     }
 }
 
-/// The save-file regions the viewer color-codes.
+/// The kinds of save-file region the viewer color-codes. Which bytes are
+/// which, and what to call them, is up to the generation being edited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Region {
     Bank0,
@@ -39,18 +39,6 @@ pub enum Region {
 }
 
 impl Region {
-    pub fn name(self) -> &'static str {
-        match self {
-            Region::Bank0 => "bank 0 (HoF, unchecksummed)",
-            Region::MainData => "main data (checksummed)",
-            Region::Party => "party",
-            Region::CurrentBox => "current box (working copy)",
-            Region::Checksum => "checksum bytes",
-            Region::BoxBank => "box banks 2-3",
-            Region::Other => "tail / padding",
-        }
-    }
-
     fn color(self, dark: bool) -> egui::Color32 {
         // One hue family per region, readable on both themes.
         match (self, dark) {
@@ -69,30 +57,6 @@ impl Region {
             (Region::Other, true) => egui::Color32::from_gray(120),
             (Region::Other, false) => egui::Color32::from_gray(140),
         }
-    }
-}
-
-/// Region of a file offset. Most specific wins (party and the current
-/// box live inside the main checksummed region).
-pub fn region_of(offset: usize) -> Region {
-    let in_ = |start: usize, len: usize| (start..start + len).contains(&offset);
-    if offset == offsets::MAIN_CHECKSUM
-        || in_(offsets::BANK2_ALL_BOXES_CHECKSUM, 7)
-        || in_(offsets::BANK3_ALL_BOXES_CHECKSUM, 7)
-    {
-        Region::Checksum
-    } else if in_(offsets::PARTY, offsets::PARTY_LEN) {
-        Region::Party
-    } else if in_(offsets::CURRENT_BOX, offsets::BOX_LEN) {
-        Region::CurrentBox
-    } else if (offsets::CHECKSUM_REGION_START..=offsets::CHECKSUM_REGION_END).contains(&offset) {
-        Region::MainData
-    } else if offset < offsets::BANK_SIZE {
-        Region::Bank0
-    } else if in_(offsets::BANK2_BOXES, offsets::BANK_SIZE * 2) && offset < offsets::SRAM_SIZE {
-        Region::BoxBank
-    } else {
-        Region::Other
     }
 }
 
@@ -179,7 +143,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut HexState) {
             Region::Checksum,
         ] {
             ui.colored_label(region.color(dark), "■");
-            ui.weak(region.name());
+            ui.weak(doc.editor.region_name(region));
             ui.add_space(8.0);
         }
         ui.colored_label(changed_color(dark), "■");
@@ -193,7 +157,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut HexState) {
                 ui.monospace(format!(
                     "0x{offset:04X} = 0x{:02X} ({})",
                     bytes[offset],
-                    region_of(offset).name()
+                    doc.editor.region_name(doc.editor.region_of(offset))
                 ));
                 ui.label("new hex value:");
                 let response = ui.add(
@@ -270,7 +234,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut HexState) {
                         let color = if changed {
                             changed_color(dark)
                         } else {
-                            region_of(offset).color(dark)
+                            doc.editor.region_of(offset).color(dark)
                         };
                         let mut text = egui::RichText::new(format!("{byte:02X}"))
                             .monospace()
@@ -308,7 +272,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut HexState) {
         // In-place raw edit; a write to a stored checksum byte pins it
         // (see the toolbar tooltip). Out-of-range cannot happen here —
         // `offset` was validated against the rendered buffer.
-        if doc.save.set_byte(offset, value).is_ok() {
+        if doc.editor.save_mut().set_bytes(offset, &[value]).is_ok() {
             doc.touch();
         }
     }
@@ -356,33 +320,6 @@ mod tests {
             assert_eq!(in_ranges(&ranges, offset), expected, "offset {offset}");
         }
         assert!(!in_ranges(&[], 5));
-    }
-
-    #[test]
-    fn regions_are_classified() {
-        assert_eq!(region_of(0x0000), Region::Bank0);
-        assert_eq!(region_of(offsets::HALL_OF_FAME), Region::Bank0);
-        assert_eq!(region_of(offsets::PLAYER_NAME), Region::MainData);
-        assert_eq!(region_of(offsets::PARTY), Region::Party);
-        assert_eq!(region_of(offsets::CURRENT_BOX), Region::CurrentBox);
-        assert_eq!(region_of(offsets::MAIN_CHECKSUM), Region::Checksum);
-        assert_eq!(
-            region_of(offsets::BANK2_ALL_BOXES_CHECKSUM),
-            Region::Checksum
-        );
-        assert_eq!(
-            region_of(offsets::BANK2_ALL_BOXES_CHECKSUM + 6),
-            Region::Checksum
-        );
-        assert_eq!(
-            region_of(offsets::BANK3_ALL_BOXES_CHECKSUM + 6),
-            Region::Checksum
-        );
-        assert_eq!(region_of(offsets::BANK2_BOXES), Region::BoxBank);
-        assert_eq!(region_of(offsets::BANK3_BOXES), Region::BoxBank);
-        assert_eq!(region_of(offsets::SRAM_SIZE), Region::Other);
-        // The gap between the main region and bank 2.
-        assert_eq!(region_of(0x3600), Region::Other);
     }
 
     #[test]

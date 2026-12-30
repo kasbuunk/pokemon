@@ -4,7 +4,7 @@ use egui_extras::{Column, TableBuilder};
 use pksave::gen1::data::SPECIES_NAMES;
 use pksave::gen1::pokedex::DEX_COUNT;
 
-use crate::app::Doc;
+use crate::gen1::Gen1Doc;
 
 #[derive(Default)]
 pub struct PokedexState {
@@ -12,7 +12,7 @@ pub struct PokedexState {
     pub confirm_clear: bool,
 }
 
-pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut PokedexState) {
+pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut PokedexState) {
     ui.heading("Pokédex");
     ui.add_space(4.0);
     let mut touched = false;

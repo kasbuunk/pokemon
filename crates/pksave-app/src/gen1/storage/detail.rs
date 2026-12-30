@@ -17,11 +17,11 @@ use pksave::gen1::{offsets, text};
 
 use super::editor::{apply_mon_edits, common_editor, expected_stats, MonSnapshot};
 use super::slots::SlotId;
-use crate::app::Doc;
-use crate::widgets;
+use crate::gen1::widgets;
+use crate::gen1::Gen1Doc;
 
 /// Render the editor for `slot`. Returns whether anything changed.
-pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, slot: Option<SlotId>) -> bool {
+pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, slot: Option<SlotId>) -> bool {
     let Some(slot) = slot else {
         ui.weak("Select a Pokémon to edit it.");
         ui.weak("Drag slots to move; right-click for actions.");
@@ -60,7 +60,7 @@ fn drift_label(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
 }
 
 /// The party-slot editor.
-fn party_detail(ui: &mut egui::Ui, doc: &mut Doc, i: usize) -> bool {
+fn party_detail(ui: &mut egui::Ui, doc: &mut Gen1Doc, i: usize) -> bool {
     let mut touched = false;
     let snap = MonSnapshot::read(&doc.save.party().mon(i));
     let (nickname, ot_name, level, stats_now) = {
@@ -234,7 +234,7 @@ fn party_detail(ui: &mut egui::Ui, doc: &mut Doc, i: usize) -> bool {
 }
 
 /// The box-slot editor.
-fn box_detail(ui: &mut egui::Ui, doc: &mut Doc, n: usize, i: usize) -> bool {
+fn box_detail(ui: &mut egui::Ui, doc: &mut Gen1Doc, n: usize, i: usize) -> bool {
     let mut touched = false;
     let snap = MonSnapshot::read(&doc.save.box_(n).mon(i));
     let (nickname, ot_name) = {
@@ -319,7 +319,7 @@ fn box_detail(ui: &mut egui::Ui, doc: &mut Doc, n: usize, i: usize) -> bool {
 }
 
 /// The daycare editor (a box-format record outside any box).
-fn daycare_detail(ui: &mut egui::Ui, doc: &mut Doc) -> bool {
+fn daycare_detail(ui: &mut egui::Ui, doc: &mut Gen1Doc) -> bool {
     let mut touched = false;
     let Some((record, nickname, ot_name)) = doc.save.daycare().map(|view| {
         let mut rec = [0u8; offsets::BOX_MON_SIZE];
@@ -421,7 +421,7 @@ enum RepairTarget {
 /// the user's intent is ambiguous.
 fn mismatch_repair_chip(
     ui: &mut egui::Ui,
-    doc: &mut Doc,
+    doc: &mut Gen1Doc,
     snap: &MonSnapshot,
     target: RepairTarget,
 ) -> bool {
@@ -502,7 +502,7 @@ fn withdraw_preview(ui: &mut egui::Ui, snap: &MonSnapshot, verb: &str) {
 
 /// Build a minimal legal level-5 mon of `internal` species as a party
 /// record (also the source for box adds, truncated via deposit logic).
-fn build_level5(doc: &Doc, internal: u8) -> ([u8; offsets::PARTY_MON_SIZE], String, String) {
+fn build_level5(doc: &Gen1Doc, internal: u8) -> ([u8; offsets::PARTY_MON_SIZE], String, String) {
     let dex = INDEX_TO_DEX[usize::from(internal)];
     let base = BASE_STATS[usize::from(dex)];
     let mut record = [0u8; offsets::PARTY_MON_SIZE];
@@ -523,20 +523,20 @@ fn build_level5(doc: &Doc, internal: u8) -> ([u8; offsets::PARTY_MON_SIZE], Stri
 }
 
 /// Append a freshly built level-5 mon to the party.
-pub fn add_mon_to_party(doc: &mut Doc, internal: u8) -> bool {
+pub fn add_mon_to_party(doc: &mut Gen1Doc, internal: u8) -> bool {
     let (record, ot, nickname) = build_level5(doc, internal);
     doc.save.party_mut().add(&record, &ot, &nickname).is_ok()
 }
 
 /// Append a freshly built level-5 mon to box `n`.
-pub fn add_mon_to_box(doc: &mut Doc, internal: u8, n: usize) -> bool {
+pub fn add_mon_to_box(doc: &mut Gen1Doc, internal: u8, n: usize) -> bool {
     let (record, ot, nickname) = build_level5(doc, internal);
     let boxed = pksave::gen1::pokemon::party_to_box(&record);
     doc.save.box_mut(n).add(&boxed, &ot, &nickname).is_ok()
 }
 
 /// The player's name if it encodes, else a safe fallback OT.
-fn player_ot_name(doc: &Doc) -> String {
+fn player_ot_name(doc: &Gen1Doc) -> String {
     let ot = doc.save.player_name();
     if text::encode(&ot, offsets::NAME_LEN).is_ok() {
         ot

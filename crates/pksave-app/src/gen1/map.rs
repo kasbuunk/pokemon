@@ -3,8 +3,8 @@
 
 use pksave::gen1::data::MAP_NAMES;
 
-use crate::app::Doc;
-use crate::widgets;
+use crate::gen1::widgets;
+use crate::gen1::Gen1Doc;
 
 #[derive(Default)]
 pub struct MapState {
@@ -24,7 +24,7 @@ fn map_label(id: u8) -> String {
     }
 }
 
-pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut MapState) {
+pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut MapState) {
     egui::ScrollArea::vertical()
         .id_salt("map_screen")
         .show(ui, |ui| {
@@ -32,7 +32,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut MapState) {
         });
 }
 
-fn body(ui: &mut egui::Ui, doc: &mut Doc, state: &mut MapState) {
+fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut MapState) {
     ui.heading("Map");
     ui.add_space(4.0);
     let mut touched = false;

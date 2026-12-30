@@ -10,7 +10,7 @@ use pksave::gen1::pokemon::{
 };
 use pksave::gen1::stats::{self, Dvs};
 
-use crate::widgets;
+use crate::gen1::widgets;
 
 /// The fields shared by party and box records, copied out of a view so
 /// the editor borrows nothing.

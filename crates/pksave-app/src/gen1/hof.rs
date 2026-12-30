@@ -5,8 +5,8 @@ use pksave::gen1::data::{INDEX_TO_DEX, SPECIES_NAMES};
 use pksave::gen1::hof::HOF_TEAM_LEN;
 use pksave::gen1::offsets;
 
-use crate::app::Doc;
-use crate::widgets;
+use crate::gen1::widgets;
+use crate::gen1::Gen1Doc;
 
 #[derive(Default)]
 pub struct HofState {
@@ -15,7 +15,7 @@ pub struct HofState {
     pub confirm_clear: bool,
 }
 
-pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut HofState) {
+pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut HofState) {
     egui::ScrollArea::vertical()
         .id_salt("hof_screen")
         .show(ui, |ui| {
@@ -23,7 +23,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut HofState) {
         });
 }
 
-fn body(ui: &mut egui::Ui, doc: &mut Doc, state: &mut HofState) {
+fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut HofState) {
     ui.heading("Hall of Fame");
     ui.add_space(4.0);
     let mut touched = false;
@@ -142,14 +142,21 @@ fn body(ui: &mut egui::Ui, doc: &mut Doc, state: &mut HofState) {
     finish(doc, touched)
 }
 
-fn write_slot(doc: &mut Doc, team: usize, slot: usize, species: u8, level: u8, nick: &str) -> bool {
+fn write_slot(
+    doc: &mut Gen1Doc,
+    team: usize,
+    slot: usize,
+    species: u8,
+    level: u8,
+    nick: &str,
+) -> bool {
     doc.save
         .hof_team_mut(team)
         .set_mon(slot, species, level, nick)
         .is_ok()
 }
 
-fn finish(doc: &mut Doc, touched: bool) {
+fn finish(doc: &mut Gen1Doc, touched: bool) {
     if touched {
         doc.touch();
     }

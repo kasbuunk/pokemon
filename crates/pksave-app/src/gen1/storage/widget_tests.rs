@@ -22,19 +22,19 @@ pub(super) fn panel_state(ctx: &egui::Context, salt: &str) -> Option<egui::Panel
     egui::PanelState::load(ctx, host.with(salt))
 }
 
-fn storage_harness(size: egui::Vec2) -> Harness<'static, (Doc, StorageState)> {
+fn storage_harness(size: egui::Vec2) -> Harness<'static, (Gen1Doc, StorageState)> {
     Harness::builder()
         .with_size(size)
         // TODO: the pickers, steppers and sliders have no accessible name
         // yet; name them and drop this line.
         .with_accessibility_check(false)
         .build_ui_state(
-            |ui, state: &mut (Doc, StorageState)| {
+            |ui, state: &mut (Gen1Doc, StorageState)| {
                 remember_host(ui);
-                super::ui(ui, &mut state.0, &mut state.1);
+                super::ui(ui, &mut state.0, &mut state.1, &[]);
             },
             (
-                Doc::new_empty(GameVariant::RedBlue),
+                Gen1Doc::new_empty(GameVariant::RedBlue),
                 StorageState::default(),
             ),
         )
@@ -132,7 +132,7 @@ fn narrow_viewport_keeps_the_action_row_reachable() {
 /// pointer input arrives (a same-frame press+release is never treated
 /// as a drag by egui, so it cannot regress the drag-source wiring).
 fn click_across_frames(
-    harness: &mut Harness<'_, (Doc, StorageState)>,
+    harness: &mut Harness<'_, (Gen1Doc, StorageState)>,
     pos: egui::Pos2,
     button: egui::PointerButton,
 ) {

@@ -4,10 +4,10 @@
 use pksave::gen1::save::GameVariant;
 use pksave::gen1::trainer::{PlayTime, TextSpeed, MAX_COINS, MAX_MONEY};
 
-use crate::app::Doc;
-use crate::widgets;
+use crate::gen1::widgets;
+use crate::gen1::Gen1Doc;
 
-pub fn ui(ui: &mut egui::Ui, doc: &mut Doc) {
+pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc) {
     egui::ScrollArea::vertical()
         .id_salt("trainer_screen")
         .show(ui, |ui| {
@@ -15,7 +15,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc) {
         });
 }
 
-fn body(ui: &mut egui::Ui, doc: &mut Doc) {
+fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc) {
     ui.heading("Trainer");
     ui.add_space(4.0);
     let mut touched = false;
