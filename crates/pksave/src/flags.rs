@@ -1,9 +1,9 @@
-//! LSB-first bit slices over byte buffers — the Gen 1 `flag_array`
-//! convention.
+//! LSB-first bit slices over byte buffers — the `flag_array` convention
+//! of the Game Boy games.
 //!
 //! pokered's `FlagAction` (engine/flag_action.asm) addresses flag `i` as
 //! byte `i >> 3`, mask `1 << (i & 7)`: bit 0 is the least significant bit
-//! of the first byte. Every Gen 1 flag array (Pokédex owned/seen, event
+//! of the first byte. Every flag array (Pokédex owned/seen, event
 //! flags, hidden items, …) uses this layout, so [`BitSlice`] /
 //! [`BitSliceMut`] are the single bit-addressing primitives for all of
 //! them.
