@@ -368,7 +368,7 @@ fn derive(bank: u32, addr: u32, rule: Rule, label: &str) -> Result<usize, String
 }
 
 /// Parse `bb:aaaa label` lines. Duplicate labels must agree on the address.
-fn parse_sym(path: &Path) -> HashMap<String, (u32, u32)> {
+pub(crate) fn parse_sym(path: &Path) -> HashMap<String, (u32, u32)> {
     let text =
         std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let mut map: HashMap<String, (u32, u32)> = HashMap::new();

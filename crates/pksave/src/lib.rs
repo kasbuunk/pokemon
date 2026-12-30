@@ -1,7 +1,8 @@
 //! Fault-tolerant Pokémon save file editing.
 //!
-//! Currently supports Generation 1 (Red/Blue/Yellow) battery saves
-//! (`.srm`/`.sav`, raw 32 KiB SRAM dumps) via [`gen1`]. [`AnySave`] opens a
+//! Supports Generation 1 (Red/Blue/Yellow) and Generation 2
+//! (Gold/Silver/Crystal) battery saves (`.srm`/`.sav`, raw 32 KiB SRAM
+//! dumps) via [`gen1`] and [`gen2`]. [`AnySave`] opens a
 //! file of any supported generation and [`SaveGame`] is what they have in
 //! common; field editing is per generation. The crate performs no I/O, contains no unsafe code, and compiles unchanged to
 //! `wasm32-unknown-unknown`.
@@ -10,7 +11,7 @@
 //! every edit mutates only the bytes of the field being changed. A single
 //! global *edited* flag gates serialization: an untouched file always
 //! round-trips byte-identically, while `to_bytes()` on an edited file
-//! recomputes all 15 checksums — except regions pinned via a checksum
+//! recomputes its checksums — except regions pinned via a checksum
 //! override, whose stored byte is kept verbatim. See `docs/FORMAT.md` in
 //! the repository for the format reference.
 
@@ -20,6 +21,7 @@
 mod any;
 pub mod flags;
 pub mod gen1;
+pub mod gen2;
 mod save_game;
 
 pub use any::{recognize_unsupported, AnySave, Game};
