@@ -16,6 +16,36 @@ use std::sync::mpsc::Sender;
 use crate::error::AppError;
 use crate::history::{Origin, VersionEntry};
 
+/// Larger files are refused before they are read. A save is 32 KiB, plus
+/// at most a small footer some emulators append; the limit is generous,
+/// and keeps a mistakenly picked ROM set or video from filling memory.
+pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Refuse a size over [`MAX_FILE_BYTES`].
+pub fn check_size(bytes: u64) -> Result<(), String> {
+    if bytes > MAX_FILE_BYTES {
+        return Err(format!(
+            "it is {} KiB, far too large for a save file (32 KiB)",
+            bytes / 1024
+        ));
+    }
+    Ok(())
+}
+
+/// [`check_size`] for a file on disk. A file that cannot be inspected
+/// passes: reading it gives the better error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check_size_on_disk(path: &std::path::Path) -> Result<(), String> {
+    std::fs::metadata(path).map_or(Ok(()), |m| check_size(m.len()))
+}
+
+/// Read a file the user picked, within [`MAX_FILE_BYTES`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_save_file(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    check_size_on_disk(path).map_err(std::io::Error::other)?;
+    std::fs::read(path)
+}
+
 /// Result of a background I/O operation, delivered to the UI thread.
 pub enum IoEvent {
     /// A file was picked and read.
@@ -105,7 +135,7 @@ where
 }
 
 fn file_dialog() -> rfd::AsyncFileDialog {
-    rfd::AsyncFileDialog::new().add_filter("Gen 1 save", &["sav", "srm", "bak"])
+    rfd::AsyncFileDialog::new().add_filter("Pokémon save", &["sav", "srm", "bak"])
 }
 
 /// Whether a native file-dialog backend exists. rfd on Linux talks to
@@ -139,19 +169,37 @@ pub fn dialog_backend_available() -> bool {
 pub fn spawn_open(tx: Sender<IoEvent>, ctx: egui::Context) {
     spawn(move || async move {
         let event = match file_dialog().pick_file().await {
-            Some(handle) => {
-                let bytes = handle.read().await;
-                IoEvent::Opened {
-                    file_name: handle.file_name(),
-                    bytes,
-                    path: handle_path(&handle),
-                }
-            }
+            Some(handle) => read_picked(handle).await,
             None => IoEvent::Cancelled,
         };
         let _ = tx.send(event);
         ctx.request_repaint();
     });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn read_picked(handle: rfd::FileHandle) -> IoEvent {
+    let path = handle.path().to_path_buf();
+    match read_save_file(&path) {
+        Ok(bytes) => IoEvent::Opened {
+            file_name: handle.file_name(),
+            bytes,
+            path: Some(path),
+        },
+        Err(source) => IoEvent::Error(AppError::Read { path, source }),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn read_picked(handle: rfd::FileHandle) -> IoEvent {
+    if let Err(message) = check_size(handle.inner().size() as u64) {
+        return IoEvent::Error(AppError::WasmRead(message));
+    }
+    IoEvent::Opened {
+        file_name: handle.file_name(),
+        bytes: handle.read().await,
+        path: None,
+    }
 }
 
 /// Display name of a dropped file.
@@ -167,7 +215,13 @@ pub fn spawn_read_dropped(tx: Sender<IoEvent>, ctx: egui::Context, file: egui::D
     spawn(move || async move {
         let event = IoEvent::Dropped {
             file_name: dropped_file_name(file.path()),
-            result: file.bytes_async().await,
+            result: match file
+                .web_file()
+                .map_or(Ok(()), |f| check_size(f.size() as u64))
+            {
+                Ok(()) => file.bytes_async().await,
+                Err(message) => Err(message),
+            },
         };
         let _ = tx.send(event);
         ctx.request_repaint();
@@ -182,16 +236,6 @@ pub fn spawn_save(tx: Sender<IoEvent>, ctx: egui::Context, request: SaveRequest)
         let _ = tx.send(event);
         ctx.request_repaint();
     });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn handle_path(handle: &rfd::FileHandle) -> Option<PathBuf> {
-    Some(handle.path().to_path_buf())
-}
-
-#[cfg(target_arch = "wasm32")]
-fn handle_path(_handle: &rfd::FileHandle) -> Option<PathBuf> {
-    None
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -465,6 +509,22 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_files_are_refused_unread() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("video.sav");
+        let file = std::fs::File::create(&path).expect("create");
+        file.set_len(MAX_FILE_BYTES).expect("sparse");
+        assert_eq!(
+            read_save_file(&path).expect("at the limit").len() as u64,
+            MAX_FILE_BYTES
+        );
+        file.set_len(MAX_FILE_BYTES + 1).expect("sparse");
+        let error = read_save_file(&path).expect_err("over the limit");
+        assert!(error.to_string().contains("too large"), "{error}");
+        assert!(read_save_file(&dir.path().join("missing.sav")).is_err());
+    }
 
     #[test]
     fn epoch_is_1970() {

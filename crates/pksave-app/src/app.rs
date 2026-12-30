@@ -628,7 +628,7 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let path = file.path().to_path_buf();
-            match file.bytes() {
+            match io::check_size_on_disk(&path).and_then(|()| file.bytes()) {
                 Ok(bytes) => self.request(
                     ctx,
                     PendingAction::LoadDropped {
@@ -721,7 +721,7 @@ impl App {
             PendingAction::OpenDiscovered {
                 path,
                 shadowing_state,
-            } => match std::fs::read(&path) {
+            } => match io::read_save_file(&path) {
                 Ok(bytes) => {
                     let file_name = path
                         .file_name()
