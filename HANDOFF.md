@@ -21,8 +21,10 @@ eframe app id, the IndexedDB key and the macOS bundle id keep the old
 | `crates/pksave-app` | egui/eframe GUI. One codebase → native desktop + browser WASM (trunk). ~148 tests at the logic level (io-event flows, guards, validation). |
 | `crates/pksave/src/any.rs`, `save_game.rs` | The generation boundary in the core: `AnySave`/`Game` list the generations, the `SaveGame` trait is what they have in common. |
 | `crates/pksave-app/src/editor.rs` | The generation boundary in the app: the shell (`app.rs`, `doc.rs`) only talks to the `GameEditor` trait. |
-| `crates/pksave-app/src/screens/` | Screens that work for every generation: hex, history, diagnostics table. |
-| `crates/pksave-app/src/gen1/` | Everything Gen 1 in the app: one module per field screen (overview, trainer, items, pokedex, flags, map, hof, `storage/`), plus field labels (`spans.rs`), hex regions and widgets. |
+| `crates/pksave-app/src/app/chrome.rs` | The frame around the screens: menus, toolbar, sidebar, status bar, landing page. |
+| `crates/pksave-app/src/theme.rs` | Colors, spacing and building blocks (`title`, `card`, `chip`, `bar`). Screens use these rather than their own colors; a test checks the contrast. |
+| `crates/pksave-app/src/screens/` | Screens that work for every generation: overview, hex, history, findings. |
+| `crates/pksave-app/src/gen1/` | Everything Gen 1 in the app: one module per field screen (overview cards, trainer, items, pokedex, flags, map, hof, `storage/`), plus quick actions (`quick.rs`), field labels (`spans.rs`), hex regions and widgets. |
 | `crates/pksave-app/src/gen1/storage/` | The unified party/box UI: `slots.rs` (grid), `detail.rs` (read view), `editor.rs` (edit commands), `transfer.rs` (deposit/withdraw/move). |
 | `crates/pksave-app/src/sdcard.rs` | OnionOS/Miyoo SD-card save discovery (native-only): volume poller, marker detection, save preview, `.state`-shadowing warning. |
 | `crates/pksave-app/src/history/` | Save version history: `fs.rs` (native), `idb.rs` (wasm IndexedDB, key `pksave-history`), `spans.rs` (describes changed byte ranges using the generation's field labels). |
@@ -32,6 +34,21 @@ eframe app id, the IndexedDB key and the macOS bundle id keep the old
 | `docs/DISTRIBUTION.md` | Release channels: GitHub Releases (mac + web zip), GitHub Pages, Homebrew tap (`kasbuunk/homebrew-tap`, cask auto-bumped by `release.yml`). |
 | `crates/pksave/src/gen1/offsets.rs` | Single source of truth for layout in code; every const doc-comments its pokered WRAM/SRAM label. |
 | `crates/xtask/src/pins.rs` | Pinned pokered SHA, retail ROM SHA-1, RGBDS version. CI enforces tables/offsets match these pins. |
+
+Things the app does for every generation, so a new one gets them for free:
+
+- **Undo** (`doc.rs`) keeps copies of the whole save. An edit only has to
+  report itself through `touch`; one drag or one spell of typing is one step.
+- **Sidebar groups** come from `Screen::group`. A game's `screens()` must
+  list each group's screens together.
+- **Quick actions** are listed by the game and shown on the overview and in
+  the Tools menu.
+- **Narrow windows** (`theme::NARROW_WIDTH`) get a screen menu instead of
+  the sidebar. Use `horizontal_wrapped` and `theme::two_columns`.
+
+The web build's content security policy is written by `csp.pl`, a trunk hook
+that runs on release builds. Anything that loads from or connects to another
+site must be added there.
 
 Two model decisions worth internalizing before touching storage code:
 
@@ -58,14 +75,15 @@ two traits above.
    `xtask` does for pokered.
 2. **Core:** add a `Gen2` variant to `Game` and `AnySave`, and make
    `AnySave::from_bytes` tell the generations apart (by checksum; corrupt
-   files keep opening as Gen 1).
+   files keep opening as Gen 1). Drop the game from
+   `recognize_unsupported`, which already tells Gold/Silver and Crystal
+   apart by checksum.
 3. **App:** add `crates/pksave-app/src/gen2/` implementing `GameEditor`, and
    a `Gen2` variant to `Editor`. The compiler lists the matches to extend.
    Opening, saving, revert, history, diffs and the hex view then work.
 4. **By hand, the compiler will not flag these:** `Game::ALL` (its order is
    the New menu's, its first entry the shortcut's), the exact-size gate in
-   `sdcard.rs`, and texts that say "Gen 1" (window and page titles, landing
-   screen, file-dialog filter, `index.html`).
+   `sdcard.rs`, and texts that say "Gen 1" (window and page titles, `index.html`).
 
 ## B. Design invariants (do not regress)
 

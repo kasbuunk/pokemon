@@ -27,18 +27,25 @@ formerly known as *pksave*.
   and stats derive from *experience* on withdrawal) are marked, previewed
   ("on withdraw: Lv.50 — …") and kept coherent — editing a box Pokémon's
   level also sets its experience, so it stays that level after you withdraw it.
+- **Undo and redo** for every edit, a list of unsaved changes, and quick
+  actions: heal the party, all badges, complete the Pokédex and more.
+- **Works on a phone**, in dark and light.
 - **Save version history** with diffs and one-click restore.
 - **OnionOS/Miyoo SD-card discovery** (desktop): insert the card and your
   Gen 1 saves are found and offered automatically.
 
 ## Screenshots
 
-**Pokémon storage** — party strip, box tabs and grid, drag-and-drop moves, and
+**Overview** — trainer, party, quick actions and unsaved changes:
+
+![Overview screen](docs/screenshots/overview.png)
+
+**Pokémon storage** — party, box tabs and grid, drag-and-drop moves, and
 the detail editor panel:
 
 ![Pokémon storage screen with a populated party and box](docs/screenshots/storage.png)
 
-**Hex view** — the raw save with every region color-coded (party, current box
+**Hex editor** — the raw save with every region color-coded (party, current box
 working copy, box banks, checksum bytes), offset jump and in-place editing:
 
 ![Hex view of the save file, jumped to the party block](docs/screenshots/hex.png)
@@ -70,6 +77,10 @@ The editor is built around not corrupting files:
 - **Checksums** (main + per-box + per-bank) are recomputed only when the file
   was actually edited, so even a corrupt file round-trips unchanged until you
   choose to modify or repair it.
+- **Nothing is uploaded.** The web app runs in your browser, and its content
+  security policy makes the browser refuse connections to any other site.
+- **Recognizes saves it can't edit.** A Gold, Silver or Crystal save is
+  pointed out before it opens, instead of showing up as garbage.
 - **Warn, never refuse.** A diagnostics catalogue (stable codes, byte spans)
   reports checksum mismatches, invalid species/levels/BCD/terminators, stale
   box copies, level/experience mismatches, and more — without blocking you
@@ -129,7 +140,7 @@ documented in [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
 cargo run --release -p pksave-app
 
 # Web app (requires trunk: cargo install trunk)
-cd crates/pksave-app && trunk serve
+cd crates/pksave-app && trunk serve   # `trunk build --release` also needs perl
 
 # Tests (core library: unit + property + snapshot tests)
 cargo test --workspace
