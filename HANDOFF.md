@@ -19,10 +19,13 @@ eframe app id, the IndexedDB key and the macOS bundle id keep the old
 |---|---|
 | `crates/pksave` | Core library. Pure Rust, `#![forbid(unsafe_code)]`, no I/O, builds for wasm32. All parsing/editing/validation. ~255 tests: proptest invariants (round-trip, per-setter edit isolation, list coherence, no-panic-from-file-contents sweep), insta snapshots, mutation-hardened checksum/bcd/party. |
 | `crates/pksave-app` | egui/eframe GUI. One codebase → native desktop + browser WASM (trunk). ~148 tests at the logic level (io-event flows, guards, validation). |
-| `crates/pksave-app/src/screens/` | One module per screen: overview, trainer, items, pokedex, flags, map, hof, hex, history, and `storage/`. |
-| `crates/pksave-app/src/screens/storage/` | The unified party/box UI: `slots.rs` (grid), `detail.rs` (read view), `editor.rs` (edit commands), `transfer.rs` (deposit/withdraw/move). |
+| `crates/pksave/src/any.rs`, `save_game.rs` | The generation boundary in the core: `AnySave`/`Game` list the generations, the `SaveGame` trait is what they have in common. |
+| `crates/pksave-app/src/editor.rs` | The generation boundary in the app: the shell (`app.rs`, `doc.rs`) only talks to the `GameEditor` trait. |
+| `crates/pksave-app/src/screens/` | Screens that work for every generation: hex, history, diagnostics table. |
+| `crates/pksave-app/src/gen1/` | Everything Gen 1 in the app: one module per field screen (overview, trainer, items, pokedex, flags, map, hof, `storage/`), plus field labels (`spans.rs`), hex regions and widgets. |
+| `crates/pksave-app/src/gen1/storage/` | The unified party/box UI: `slots.rs` (grid), `detail.rs` (read view), `editor.rs` (edit commands), `transfer.rs` (deposit/withdraw/move). |
 | `crates/pksave-app/src/sdcard.rs` | OnionOS/Miyoo SD-card save discovery (native-only): volume poller, marker detection, save preview, `.state`-shadowing warning. |
-| `crates/pksave-app/src/history/` | Save version history: `fs.rs` (native), `idb.rs` (wasm IndexedDB, key `pksave-history`), `spans.rs` (human-readable labels for changed byte ranges). |
+| `crates/pksave-app/src/history/` | Save version history: `fs.rs` (native), `idb.rs` (wasm IndexedDB, key `pksave-history`), `spans.rs` (describes changed byte ranges using the generation's field labels). |
 | `crates/xtask` | Dev tool: `gen-tables` (regenerates static data from a pret/pokered checkout), `gen-offsets-check` (re-derives every offset constant from the ROM symbol file), `make-e2e-fixtures`. |
 | `e2e/` | PyBoy harness: boots editor-produced saves in a ROM built from pret/pokered (byte-identical to retail), asserts WRAM values + overworld survival, parametrized over the fixture manifest. |
 | `docs/FORMAT.md` | Format ground truth (sym-verified offsets, structures, checksums, encoding). |
@@ -42,6 +45,27 @@ Two model decisions worth internalizing before touching storage code:
   (proxy-blocked); bump `.release-version` on `main` and
   `cut-release.yml` → `release.yml` creates the tag, builds mac/web
   artifacts, and bumps the Homebrew cask in `kasbuunk/homebrew-tap`.
+
+### Adding a generation (e.g. Gold/Silver/Crystal)
+
+Generations are separate modules, not one generic model: layouts, species
+numbering, items and stats differ too much to share. What they share is the
+two traits above.
+
+1. **Core:** add `crates/pksave/src/gen2/` with its own `offsets.rs`, data
+   tables and `SaveFile`, implementing `SaveGame`. Take the layout from
+   pret/pokegold and pret/pokecrystal, pinned and checked in CI the way
+   `xtask` does for pokered.
+2. **Core:** add a `Gen2` variant to `Game` and `AnySave`, and make
+   `AnySave::from_bytes` tell the generations apart (by checksum; corrupt
+   files keep opening as Gen 1).
+3. **App:** add `crates/pksave-app/src/gen2/` implementing `GameEditor`, and
+   a `Gen2` variant to `Editor`. The compiler lists the matches to extend.
+   Opening, saving, revert, history, diffs and the hex view then work.
+4. **By hand, the compiler will not flag these:** `Game::ALL` (its order is
+   the New menu's, its first entry the shortcut's), the exact-size gate in
+   `sdcard.rs`, and texts that say "Gen 1" (window and page titles, landing
+   screen, file-dialog filter, `index.html`).
 
 ## B. Design invariants (do not regress)
 
