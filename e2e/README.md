@@ -65,3 +65,32 @@ drives BILL'S PC → WITHDRAW MON → slot 2 synchronized on symbol hooks, and
 asserts the withdrawn party mon comes out at level 50 — proving in-engine
 that withdrawal levels derive from experience, never the box level byte
 (the editor's exp-authoritative model, issue #29).
+
+## Gen 2: Gold, Silver and Crystal
+
+`gb2.py` and the `test_gen2_*.py` modules do the same for Gen 2. They are
+skipped when `fixtures-gen2/fixtures.json` does not exist:
+
+```json
+{"fixtures": [{"file": "x.sav", "game": "gold",
+               "expected_wram": [{"label": "wMoney", "offset": 0, "bytes": "0f423f"}]}]}
+```
+
+```sh
+# pokegold / pokecrystal builds, for the games the fixtures use
+export POKEGOLD_ROM=... POKEGOLD_SYM=... POKESILVER_ROM=... POKESILVER_SYM=...
+export POKECRYSTAL_ROM=... POKECRYSTAL_SYM=...
+cd e2e && python -m pytest -v test_gen2_boot_edited_saves.py test_gen2_box_withdrawal.py
+```
+
+- **Acceptance**: the menu offers CONTINUE on the check values alone; the
+  checksum is verified only after choosing it. If the main copy fails, the
+  backup is loaded silently; the suite watches for that and fails.
+- **WRAM comparison** uses a snapshot from right after loading, before the
+  engine changes anything. The play-time frames (and at times seconds) have
+  already moved on by then; leave them out of `expected_wram`.
+- **Clock**: PyBoy starts the cartridge clock at zero and the games accept
+  it. The "set the clock" prompt, which `sRTCStatusFlags` in the save can
+  trigger, is answered automatically.
+- **Withdrawal**: `test_gen2_box_withdrawal.py` uses any fixture that starts
+  in the bedroom with 1 to 5 party Pokémon and a Pokémon in the current box.
