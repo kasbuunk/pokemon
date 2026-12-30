@@ -7,6 +7,7 @@ use pksave::gen1::offsets;
 
 use crate::gen1::widgets;
 use crate::gen1::Gen1Doc;
+use crate::theme;
 
 #[derive(Default)]
 pub struct HofState {
@@ -18,18 +19,23 @@ pub struct HofState {
 pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut HofState) {
     egui::ScrollArea::vertical()
         .id_salt("hof_screen")
+        .auto_shrink([false, false])
         .show(ui, |ui| {
-            body(ui, doc, state);
+            theme::limit_width(ui);
+            theme::title(
+                ui,
+                "Hall of Fame",
+                "The teams you beat the Elite Four with.",
+            );
+            theme::card(ui, "", |ui| body(ui, doc, state));
         });
 }
 
 fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut HofState) {
-    ui.heading("Hall of Fame");
-    ui.add_space(4.0);
     let mut touched = false;
 
-    ui.horizontal(|ui| {
-        ui.label("Inductions (wNumHoFTeams):");
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Times entered:");
         let mut count = doc.save.hof_team_count();
         if widgets::byte_stepper(ui, &mut count, 0..=255) {
             doc.save.set_hof_team_count(count);
@@ -43,12 +49,12 @@ fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut HofState) {
 
     let stored = usize::from(doc.save.hof_team_count()).min(offsets::HOF_TEAM_CAPACITY);
     if stored == 0 {
-        ui.weak("No stored teams. Raise the induction count to edit team slots.");
+        ui.weak("No teams yet. Raise the number above to add one.");
         return finish(doc, touched);
     }
     state.team = state.team.min(stored - 1);
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Team:");
         let mut team = state.team;
         if ui
@@ -90,7 +96,7 @@ fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut HofState) {
             team.mon(slot)
                 .map(|m| (m.species(), m.level(), m.nickname()))
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.monospace(format!("{}.", slot + 1));
             match record {
                 Some((species, level, nickname)) => {

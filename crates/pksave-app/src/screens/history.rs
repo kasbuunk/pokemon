@@ -9,6 +9,7 @@
 use egui_extras::{Column, TableBuilder};
 
 use crate::history::{self, VersionRow};
+use crate::theme;
 
 /// A row action requested by the user, executed by the `App`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,17 +61,20 @@ pub fn ui(
     enabled: bool,
     actions: &mut Vec<HistoryAction>,
 ) {
-    ui.heading("History");
-    ui.add_space(4.0);
+    theme::title(
+        ui,
+        "History",
+        "Every save is kept here. Go back to any of them.",
+    );
     if !enabled {
         ui.colored_label(
             ui.visuals().warn_fg_color,
-            "Version history is off — new saves are not recorded (File -> History).",
+            "Version history is off — new saves are not recorded (Settings -> Version history).",
         );
         ui.add_space(4.0);
     }
     if versions.is_empty() {
-        ui.label("No versions yet. Every Save records a restorable snapshot here.");
+        ui.label("No versions yet. The first one appears when you save.");
         return;
     }
 

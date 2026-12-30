@@ -5,6 +5,7 @@
 use egui_extras::{Column, TableBuilder};
 
 use crate::doc::Doc;
+use crate::theme;
 
 const BYTES_PER_ROW: usize = 16;
 
@@ -93,8 +94,11 @@ pub fn parse_jump(text: &str, len: usize) -> Option<usize> {
 }
 
 pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut HexState) {
-    ui.heading("Hex");
-    ui.add_space(4.0);
+    theme::title(
+        ui,
+        "Hex editor",
+        "Every byte as it would be saved. For experts: nothing here is checked.",
+    );
 
     // The bytes exactly as they would be saved (checksums included) —
     // cached on the Doc and refreshed after each touched frame, so this
@@ -105,12 +109,12 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Doc, state: &mut HexState) {
     let mut write: Option<(usize, u8)> = None;
 
     // ---- toolbar ----
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut state.edit_enabled, "Enable editing")
             .on_hover_text(
                 "Click a byte, then type a hex value. A hand-edited checksum byte is \
                  PINNED: it is kept verbatim on save (W-CHECKSUM warns if it mismatches \
-                 the data); Repair -> Fix all checksums unpins and repairs it.",
+                 the data); Tools -> Fix all checksums unpins and repairs it.",
             );
         ui.separator();
         ui.label("Jump to offset (hex):");

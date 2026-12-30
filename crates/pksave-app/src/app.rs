@@ -1,10 +1,12 @@
 //! Application state: screen routing, menu/status
 //! bars, modals and the unsaved-changes guards.
 
+mod chrome;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 
-use pksave::{changed_ranges, Game};
+use pksave::{changed_ranges, recognize_unsupported, Game};
 
 use crate::doc::Doc;
 use crate::error::AppError;
@@ -15,6 +17,7 @@ use crate::io::{self, IoEvent, SaveHistory, SaveRequest};
 use crate::screens::{self, history::HistoryAction, Screen};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sdcard;
+use crate::theme;
 
 /// Mirror of the current dirty state for code outside the frame loop
 /// (the wasm `beforeunload` listener).
@@ -35,6 +38,28 @@ const SHORTCUT_SAVE: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
 const SHORTCUT_NEW: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::N);
+
+const SHORTCUT_UNDO: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z);
+const SHORTCUT_REDO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
+    egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+    egui::Key::Z,
+);
+/// The other common redo shortcut.
+const SHORTCUT_REDO_ALT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y);
+
+/// Storage key of the [`Settings`]. Browsers share storage between all
+/// sites of one origin, hence the prefix.
+const SETTINGS_KEY: &str = "pksave-settings";
+
+/// What the app remembers between sessions. Never anything about a save.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Settings {
+    theme: egui::ThemePreference,
+    history: HistorySettings,
+}
 
 /// What the New shortcut creates.
 const DEFAULT_GAME: Game = Game::ALL[0];
@@ -185,6 +210,15 @@ impl SdState {
     }
 }
 
+/// A file that turned out to be a save of a game the editor does not
+/// support, held while the user decides.
+struct UnsupportedFile {
+    game: &'static str,
+    bytes: Vec<u8>,
+    file_name: String,
+    path: Option<std::path::PathBuf>,
+}
+
 pub struct App {
     pub doc: Option<Doc>,
     pub screen: Screen,
@@ -197,6 +231,14 @@ pub struct App {
     error: Option<AppError>,
     toast: Option<Toast>,
     close_confirmed: bool,
+    unsupported: Option<UnsupportedFile>,
+    shortcuts_open: bool,
+    about_open: bool,
+    /// The theme preference to install on the first frame, with the
+    /// app's styles.
+    initial_theme: Option<egui::ThemePreference>,
+    /// The current preference, for saving it.
+    theme_preference: egui::ThemePreference,
     /// The window/tab title as last sent, to only send updates on change.
     last_title: Option<String>,
     history: HistoryUi,
@@ -226,11 +268,27 @@ impl App {
             error: None,
             toast: None,
             close_confirmed: false,
+            unsupported: None,
+            shortcuts_open: false,
+            about_open: false,
+            initial_theme: Some(egui::ThemePreference::System),
+            theme_preference: egui::ThemePreference::System,
             last_title: None,
             history: HistoryUi::new(),
             #[cfg(not(target_arch = "wasm32"))]
             sd: SdState::new(),
         }
+    }
+
+    /// The app with the settings of the previous session.
+    pub fn with_settings(storage: Option<&dyn eframe::Storage>) -> App {
+        let settings: Settings = storage
+            .and_then(|s| eframe::get_value(s, SETTINGS_KEY))
+            .unwrap_or_default();
+        let mut app = App::new();
+        app.initial_theme = Some(settings.theme);
+        app.history.settings = settings.history;
+        app
     }
 
     /// (Re)bind the history store to the current document: natively to
@@ -281,7 +339,28 @@ impl App {
     }
 
     /// Load bytes as the new document. Returns whether it succeeded.
+    /// A save of an unsupported game asks first: opened as a supported
+    /// one it shows garbage, and saving that would ruin it.
     fn load_bytes(
+        &mut self,
+        ctx: &egui::Context,
+        bytes: Vec<u8>,
+        file_name: String,
+        path: Option<std::path::PathBuf>,
+    ) -> bool {
+        if let Some(game) = recognize_unsupported(&bytes) {
+            self.unsupported = Some(UnsupportedFile {
+                game,
+                bytes,
+                file_name,
+                path,
+            });
+            return false;
+        }
+        self.load_anyway(ctx, bytes, file_name, path)
+    }
+
+    fn load_anyway(
         &mut self,
         ctx: &egui::Context,
         bytes: Vec<u8>,
@@ -607,6 +686,7 @@ impl App {
         self.pending.is_some()
             || self.error.is_some()
             || self.history.pending_delete.is_some()
+            || self.unsupported.is_some()
             || shadow
     }
 
@@ -773,298 +853,45 @@ impl App {
         if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_NEW)) {
             self.request(ctx, PendingAction::New(DEFAULT_GAME));
         }
-    }
-
-    fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        let ctx = &ui.ctx().clone();
-        egui::Panel::top("menu_bar").show(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    ui.menu_button("New", |ui| {
-                        for game in Game::ALL {
-                            let mut button = egui::Button::new(game.label());
-                            if game == DEFAULT_GAME {
-                                button = button.shortcut_text(ctx.format_shortcut(&SHORTCUT_NEW));
-                            }
-                            if ui.add(button).clicked() {
-                                self.request(ctx, PendingAction::New(game));
-                            }
-                        }
-                    });
-                    if ui
-                        .add(
-                            egui::Button::new("Open…")
-                                .shortcut_text(ctx.format_shortcut(&SHORTCUT_OPEN)),
-                        )
-                        .clicked()
-                    {
-                        self.request(ctx, PendingAction::Open);
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if ui
-                        .add_enabled(
-                            !self.sd.cards.is_empty(),
-                            egui::Button::new("SD card saves…"),
-                        )
-                        .on_disabled_hover_text("No OnionOS/Miyoo SD card detected")
-                        .clicked()
-                    {
-                        self.sd.panel_open = true;
-                    }
-                    ui.separator();
-                    let has_doc = self.doc.is_some();
-                    if ui
-                        .add_enabled(
-                            has_doc,
-                            egui::Button::new("Save…")
-                                .shortcut_text(ctx.format_shortcut(&SHORTCUT_SAVE)),
-                        )
-                        .clicked()
-                    {
-                        self.start_save(ctx, true);
-                    }
-                    let copy_label = if cfg!(target_arch = "wasm32") {
-                        "Download original"
-                    } else {
-                        "Save copy of original…"
-                    };
-                    if ui
-                        .add_enabled(has_doc, egui::Button::new(copy_label))
-                        .clicked()
-                    {
-                        self.start_save(ctx, false);
-                    }
-                    let dirty = self.is_dirty();
-                    if ui.add_enabled(dirty, egui::Button::new("Revert")).clicked() {
-                        self.request(ctx, PendingAction::Revert);
-                    }
-                    ui.separator();
-                    ui.menu_button("History", |ui| self.history_settings_menu(ui));
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        ui.separator();
-                        if ui.button("Quit").clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                    }
-                });
-                if let Some(doc) = &mut self.doc {
-                    ui.menu_button("Repair", |ui| {
-                        if ui
-                            .button("Fix all checksums now")
-                            .on_hover_text(doc.editor.repair_hint())
-                            .clicked()
-                        {
-                            doc.editor.save_mut().fix_checksums();
-                            doc.touch();
-                        }
-                    });
-                }
-            });
-        });
-    }
-
-    /// The File → History settings submenu: history on/off and the
-    /// max-versions limit. (A history-location override is deliberately
-    /// deferred — the history always lives beside the file for v1.)
-    fn history_settings_menu(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.history.settings.enabled, "Record version history")
-            .on_hover_text(
-                "Every Save records a restorable snapshot beside the file \
-             (in the browser: IndexedDB). Off: only the plain .bak backup is written.",
-            );
-        let mut limited = self.history.settings.max_versions.is_some();
-        let mut changed_max: Option<usize> = None;
-        if ui
-            .checkbox(&mut limited, "Limit stored versions")
-            .on_hover_text(
-                "Past the limit, the oldest unnamed versions are pruned. \
-                 Named versions are never auto-pruned; if only named versions \
-                 remain, nothing more is pruned.",
-            )
-            .changed()
-        {
-            self.history.settings.max_versions = limited.then_some(DEFAULT_MAX_VERSIONS);
-            if limited {
-                changed_max = Some(DEFAULT_MAX_VERSIONS);
+        // A focused text field has its own undo. Redo goes first: its
+        // shortcut contains the one for undo.
+        if !ctx.egui_wants_keyboard_input() {
+            if ctx.input_mut(|i| {
+                i.consume_shortcut(&SHORTCUT_REDO) || i.consume_shortcut(&SHORTCUT_REDO_ALT)
+            }) {
+                self.redo();
+            }
+            if ctx.input_mut(|i| i.consume_shortcut(&SHORTCUT_UNDO)) {
+                self.undo();
             }
         }
-        if let Some(max) = &mut self.history.settings.max_versions {
-            let response = ui.add(
-                egui::DragValue::new(max)
-                    .range(1..=100_000)
-                    .prefix("keep ")
-                    .suffix(" versions"),
-            );
-            if response.changed() {
-                changed_max = Some(*max);
-            }
-        }
-        // Apply a (new) limit to the existing history right away.
-        if let (Some(max), Some(store)) = (changed_max, &mut self.history.store) {
-            store.prune(max);
-        }
     }
 
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let now = ui.ctx().input(|i| i.time);
-        if self.toast.as_ref().is_some_and(|t| t.expires_at <= now) {
-            self.toast = None;
-            // The optional naming field lives in the toast area and
-            // goes with it (versions can still be renamed in History).
-            self.history.naming = None;
-        }
-        egui::Panel::bottom("status_bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                match &mut self.doc {
-                    Some(doc) => {
-                        if doc.dirty {
-                            ui.colored_label(ui.visuals().warn_fg_color, "•")
-                                .on_hover_text("Unsaved changes");
-                        }
-                        ui.label(&doc.file_name);
-                        ui.separator();
-                        doc.editor.variant_selector(ui);
-                        ui.separator();
-                        let warnings = doc.warning_count();
-                        if warnings == 0 {
-                            ui.label("no warnings");
-                        } else {
-                            let plural = if warnings == 1 { "" } else { "s" };
-                            if ui.link(format!("⚠ {warnings} warning{plural}")).clicked() {
-                                self.screen = Screen::Overview;
-                            }
-                        }
-                        ui.separator();
-                        ui.label(doc.editor.save().game_label());
-                    }
-                    None => {
-                        ui.label("No file loaded — File -> Open, or drop a .sav here");
-                    }
-                }
-                if let Some(toast) = &self.toast {
-                    ui.separator();
-                    let message = toast.message.clone();
-                    // Long messages truncate (full text on hover) so the
-                    // naming field and dismiss button stay reachable.
-                    let reserved = if self.history.naming.is_some() {
-                        230.0
-                    } else {
-                        40.0
-                    };
-                    ui.scope(|ui| {
-                        ui.set_max_width((ui.available_width() - reserved).max(120.0));
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&message).color(ui.visuals().hyperlink_color),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(&message);
-                    });
-                    self.naming_field(ui, now);
-                    if ui.small_button("×").on_hover_text("Dismiss").clicked() {
-                        self.toast = None;
-                        self.history.naming = None;
-                    } else {
-                        // Wake up in time to expire the toast.
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_secs(1));
-                    }
-                }
-                self.legacy_offer_button(ui);
-            });
-        });
+    fn undo(&mut self) {
+        self.step_history(Doc::undo);
     }
 
-    /// The unobtrusive, optional "name this version" input next to the
-    /// save toast. Never required, never blocks: OK/Enter with text
-    /// names the just-saved version, anything else just goes away.
-    fn naming_field(&mut self, ui: &mut egui::Ui, now: f64) {
-        let Some(id) = self.history.naming else {
+    fn redo(&mut self) {
+        self.step_history(Doc::redo);
+    }
+
+    fn step_history(&mut self, step: impl FnOnce(&mut Doc)) {
+        if self.any_modal_open() {
             return;
-        };
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut self.history.name_text)
-                .desired_width(150.0)
-                .hint_text("name this version (optional)"),
-        );
-        if response.has_focus() {
-            // Don't expire the toast mid-typing.
-            if let Some(toast) = &mut self.toast {
-                toast.expires_at = now + TOAST_SECONDS;
-            }
         }
-        let submit = ui.small_button("OK").clicked()
-            || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-        if submit {
-            let name = self.history.name_text.trim().to_owned();
-            if !name.is_empty() {
-                if let Some(store) = &mut self.history.store {
-                    store.set_label(id, Some(name));
-                }
-            }
-            self.history.naming = None;
-            self.history.name_text.clear();
+        if let Some(doc) = &mut self.doc {
+            step(doc);
+            publish_dirty(doc.dirty);
+            // The buffer may no longer be the restored version.
+            self.history.restore_parent = None;
         }
     }
 
-    /// Non-blocking offer to import legacy `.bak-*` siblings into the
-    /// history (shown after a save discovered them).
-    fn legacy_offer_button(&mut self, ui: &mut egui::Ui) {
-        let Some(count) = self.history.legacy_offer else {
-            return;
-        };
-        ui.separator();
-        let plural = if count == 1 { "" } else { "s" };
-        if ui
-            .button(format!("Import {count} old .bak backup{plural}"))
-            .on_hover_text(
-                "Add the legacy .bak-<timestamp> files beside this save to the \
-                 version history (timestamps are taken from the file names).",
-            )
-            .clicked()
-        {
-            self.history.legacy_offer = None;
-            if let Some(store) = &mut self.history.store {
-                store.import_legacy();
-            }
-        }
-        if ui.small_button("×").on_hover_text("Not now").clicked() {
-            self.history.legacy_offer = None;
-            self.history.legacy_dismissed = true;
-        }
-    }
-
-    fn side_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(doc) = &self.doc else { return };
-        let badges: Vec<(Screen, usize)> = doc
-            .editor
-            .screens()
-            .iter()
-            .map(|&s| (s, doc.badge_count(s)))
-            .collect();
-        egui::Panel::left("nav")
-            .resizable(true)
-            .default_size(150.0)
-            .size_range(110.0..=260.0)
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                // Justified: each row is clickable across the full panel
-                // width, not just on its text.
-                ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-                    for (screen, badge) in badges {
-                        let label = if badge > 0 {
-                            format!("{}  ⚠{badge}", screen.label())
-                        } else {
-                            screen.label().to_owned()
-                        };
-                        if ui.selectable_label(self.screen == screen, label).clicked() {
-                            self.screen = screen;
-                        }
-                    }
-                });
-            });
+    fn run_quick_action(&mut self, now: f64, index: usize) {
+        let Some(doc) = &mut self.doc else { return };
+        let done = doc.editor.quick_actions()[index].done;
+        doc.editor.run_quick_action(index);
+        self.show_toast(now, format!("{done}. Undo takes it back."));
     }
 
     fn central(&mut self, ui: &mut egui::Ui) {
@@ -1076,6 +903,7 @@ impl App {
                 return;
             };
             let mut goto: Option<(Screen, usize)> = None;
+            let mut quick_action: Option<usize> = None;
             match self.screen {
                 Screen::Hex => screens::hex::ui(ui, doc, &mut self.ui.hex),
                 Screen::History => screens::history::ui(
@@ -1086,15 +914,20 @@ impl App {
                     &mut history_actions,
                 ),
                 screen => {
-                    doc.editor.ui(ui, screen, &doc.diagnostics);
                     if screen == Screen::Overview {
-                        screens::diagnostics::ui(ui, &doc.diagnostics, &mut goto);
+                        screens::overview::ui(ui, doc, &mut goto, &mut quick_action);
+                    } else {
+                        doc.editor.ui(ui, screen, &doc.diagnostics);
                     }
                 }
             }
             if let Some((screen, offset)) = goto {
                 self.screen = screen;
                 self.ui.hex.scroll_to(offset);
+            }
+            if let Some(index) = quick_action {
+                let now = ctx.input(|i| i.time);
+                self.run_quick_action(now, index);
             }
         });
         for action in history_actions {
@@ -1124,38 +957,6 @@ impl App {
             }
             HistoryAction::Delete(id) => self.history.pending_delete = Some(id),
         }
-    }
-
-    /// The no-document landing screen: prominent Open / New actions plus
-    /// a drag-and-drop hint.
-    fn empty_state(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.25);
-            ui.heading("Pokémon SRM Editor");
-            ui.add_space(8.0);
-            ui.label("Open a Pokémon Red/Blue/Yellow save file (.sav / .srm) to start editing.");
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                // Center the button row.
-                let width = 330.0;
-                ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
-                if ui.button("📂 Open a save file…").clicked() {
-                    self.request(ctx, PendingAction::Open);
-                }
-                for game in Game::ALL {
-                    if ui.button(format!("✚ New {}", game.label())).clicked() {
-                        self.request(ctx, PendingAction::New(game));
-                    }
-                }
-            });
-            ui.add_space(12.0);
-            ui.weak("…or drag and drop a .sav file anywhere in this window.");
-            ui.add_space(24.0);
-            ui.weak(
-                "Fan-made and open source. Not affiliated with Nintendo, Game Freak or \
-                 The Pokémon Company.",
-            );
-        });
     }
 
     /// The SD-card panel: every discovered card with its saves. Valid
@@ -1289,7 +1090,7 @@ impl App {
         if let Some(pending) = &self.pending {
             let heading = pending.confirm_heading();
             let mut decided: Option<bool> = None;
-            egui::Modal::new(egui::Id::unique("confirm_discard")).show(ctx, |ui| {
+            let modal = egui::Modal::new(egui::Id::unique("confirm_discard")).show(ctx, |ui| {
                 ui.heading(heading);
                 ui.label("Unsaved changes will be lost.");
                 ui.add_space(8.0);
@@ -1302,6 +1103,9 @@ impl App {
                     }
                 });
             });
+            if modal.should_close() {
+                decided = decided.or(Some(false));
+            }
             if let Some(discard) = decided {
                 self.resolve_pending(ctx, discard);
             }
@@ -1332,10 +1136,42 @@ impl App {
             }
         }
 
+        if let Some(file) = &self.unsupported {
+            let mut open: Option<bool> = None;
+            let modal = egui::Modal::new(egui::Id::unique("unsupported_modal")).show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.heading(format!("This is a {} save", file.game));
+                ui.add_space(4.0);
+                ui.label(format!(
+                    "The editor can't edit that game yet. {} is untouched. Opened as {} it \
+                     shows nonsense, and saving that would damage it.",
+                    file.file_name,
+                    DEFAULT_GAME.label()
+                ));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.add(theme::primary_button(ui, "Don't open")).clicked() {
+                        open = Some(false);
+                    }
+                    if ui.button("Open anyway").clicked() {
+                        open = Some(true);
+                    }
+                });
+            });
+            if modal.should_close() {
+                open = open.or(Some(false));
+            }
+            if let Some(open) = open {
+                if let (Some(file), true) = (self.unsupported.take(), open) {
+                    self.load_anyway(ctx, file.bytes, file.file_name, file.path);
+                }
+            }
+        }
+
         if let Some(message) = self.error.as_ref().map(|e| e.to_string()) {
             let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
             egui::Modal::new(egui::Id::unique("error_modal")).show(ctx, |ui| {
-                ui.heading("Error");
+                ui.heading("Something went wrong");
                 ui.label(&message);
                 ui.add_space(8.0);
                 if ui.button("OK").clicked() {
@@ -1393,6 +1229,14 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
+        if let Some(preference) = self.initial_theme.take() {
+            theme::apply(&ctx);
+            ctx.set_theme(preference);
+        }
+        if let Some(doc) = &mut self.doc {
+            let widget = ctx.dragged_id().or_else(|| ctx.memory(|m| m.focused()));
+            doc.track_interaction(widget);
+        }
         self.poll_io(&ctx, now);
         self.poll_history(&ctx, now);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1402,7 +1246,7 @@ impl eframe::App for App {
         #[cfg(not(target_arch = "wasm32"))]
         self.handle_close_request(&ctx);
 
-        self.menu_bar(ui);
+        self.top_bar(ui);
         self.status_bar(ui);
         self.side_panel(ui);
         self.central(ui);
@@ -1412,6 +1256,7 @@ impl eframe::App for App {
             self.shadow_warning_modal(&ctx);
         }
         self.modals(&ctx);
+        self.help_modals(&ctx);
 
         if let Some(doc) = &mut self.doc {
             if doc.end_frame() {
@@ -1419,6 +1264,20 @@ impl eframe::App for App {
             }
         }
         self.update_window_title(&ctx);
+        self.theme_preference = ctx.options(|o| o.theme_preference);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let settings = Settings {
+            theme: self.theme_preference,
+            history: self.history.settings,
+        };
+        eframe::set_value(storage, SETTINGS_KEY, &settings);
+    }
+
+    /// Only the [`Settings`] are kept, not scroll positions and the like.
+    fn persist_egui_memory(&self) -> bool {
+        false
     }
 }
 
@@ -2278,5 +2137,128 @@ mod tests {
         let doc = app.doc.as_ref().expect("dropped file loaded");
         assert!(!doc.dirty);
         assert_eq!(doc.file_name, "dropped.sav");
+    }
+
+    /// A blank file that carries the markers of a Gold/Silver save.
+    fn gold_like() -> Vec<u8> {
+        let mut bytes = vec![0u8; 0x8000];
+        bytes[0x2008] = 99;
+        bytes[0x2009] = 5;
+        bytes[0x2D69] = 5;
+        bytes[0x2D6B] = 127;
+        bytes
+    }
+
+    #[test]
+    fn a_gen2_save_asks_before_opening() {
+        let ctx = egui::Context::default();
+        let mut app = App::new();
+        assert!(!app.load_bytes(&ctx, gold_like(), "gold.sav".into(), None));
+        assert!(app.doc.is_none());
+        assert!(app.any_modal_open());
+        let file = app.unsupported.take().expect("asked");
+        assert_eq!(file.game, "Pokémon Gold/Silver");
+        assert!(app.load_anyway(&ctx, file.bytes, file.file_name, file.path));
+        assert_eq!(app.doc.expect("opened").original, gold_like());
+    }
+
+    /// The whole chrome with real clicks and keys: a quick action, the
+    /// change list, and undo by button and shortcut.
+    #[test]
+    fn quick_action_undo_redo_click_through() {
+        use egui_kittest::kittest::Queryable as _;
+
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1100.0, 740.0))
+            .build_eframe(|_cc| App::new());
+        harness.state_mut().doc = Some(empty_doc());
+        harness.run_steps(3);
+
+        let badges = |harness: &mut egui_kittest::Harness<'_, App>| {
+            gen1_save(harness.state_mut().doc.as_mut().expect("doc")).badges()
+        };
+        harness.get_by_label("All badges").click();
+        harness.run_steps(3);
+        assert_eq!(badges(&mut harness), 0xFF);
+        harness.get_by_label("Badges");
+
+        harness.get_by_label("Undo").click();
+        harness.run_steps(3);
+        assert_eq!(badges(&mut harness), 0);
+        assert!(!harness.state().is_dirty());
+
+        harness.key_press_modifiers(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::Z,
+        );
+        harness.run_steps(3);
+        assert_eq!(badges(&mut harness), 0xFF, "redo, not a second undo");
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        harness.run_steps(3);
+        assert_eq!(badges(&mut harness), 0);
+    }
+
+    /// Every screen of every game fits a phone: nothing it draws may push
+    /// the page wider than the window.
+    #[test]
+    fn a_narrow_window_reaches_every_screen() {
+        use egui_kittest::kittest::Queryable as _;
+
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(390.0, 780.0))
+            .with_accessibility_check(false)
+            .build_eframe(|_cc| App::new());
+        harness.state_mut().doc = Some(empty_doc());
+        harness.run_steps(3);
+        let screens = harness.state().doc.as_ref().expect("doc").editor.screens();
+        for &screen in &screens[1..] {
+            let current = format!("☰ {}", harness.state().screen.label());
+            harness.get_by_label(&current).click();
+            harness.run_steps(3);
+            let entry = format!("{}  {}", screen.icon(), screen.label());
+            harness.get_by_label(&entry).click();
+            harness.run_steps(3);
+            assert_eq!(harness.state().screen, screen);
+            let save = harness.get_by_label("💾 Save").rect();
+            assert!(save.right() <= 390.0, "{screen:?} widened the page");
+        }
+    }
+
+    #[test]
+    fn settings_survive_a_restart() {
+        #[derive(Default)]
+        struct Memory(std::collections::HashMap<String, String>);
+        impl eframe::Storage for Memory {
+            fn get_string(&self, key: &str) -> Option<String> {
+                self.0.get(key).cloned()
+            }
+            fn set_string(&mut self, key: &str, value: String) {
+                self.0.insert(key.to_owned(), value);
+            }
+            fn remove_string(&mut self, key: &str) {
+                self.0.remove(key);
+            }
+            fn flush(&mut self) {}
+        }
+
+        let mut storage = Memory::default();
+        let mut app = App::with_settings(Some(&storage));
+        assert!(
+            app.history.settings.enabled,
+            "defaults when nothing is stored"
+        );
+        app.theme_preference = egui::ThemePreference::Light;
+        app.history.settings.max_versions = Some(7);
+        eframe::App::save(&mut app, &mut storage);
+
+        let app = App::with_settings(Some(&storage));
+        assert_eq!(app.initial_theme, Some(egui::ThemePreference::Light));
+        assert_eq!(app.history.settings.max_versions, Some(7));
+
+        // Whatever else is stored there falls back to the defaults.
+        storage
+            .0
+            .insert(SETTINGS_KEY.to_owned(), "garbage(".to_owned());
+        assert!(App::with_settings(Some(&storage)).history.settings.enabled);
     }
 }

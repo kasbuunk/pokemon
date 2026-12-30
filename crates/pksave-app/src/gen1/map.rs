@@ -5,6 +5,7 @@ use pksave::gen1::data::MAP_NAMES;
 
 use crate::gen1::widgets;
 use crate::gen1::Gen1Doc;
+use crate::theme;
 
 #[derive(Default)]
 pub struct MapState {
@@ -20,21 +21,32 @@ fn map_label(id: u8) -> String {
     if name.is_empty() {
         format!("0x{id:02X} (unknown)")
     } else {
-        format!("0x{id:02X} {name}")
+        widgets::humanize(name)
     }
+}
+
+/// Every named map, for [`widgets::search_combo`].
+fn map_options() -> Vec<(u16, String)> {
+    MAP_NAMES
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| !name.is_empty())
+        .map(|(id, name)| (id as u16, widgets::humanize(name)))
+        .collect()
 }
 
 pub fn ui(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut MapState) {
     egui::ScrollArea::vertical()
         .id_salt("map_screen")
+        .auto_shrink([false, false])
         .show(ui, |ui| {
+            theme::limit_width(ui);
             body(ui, doc, state);
         });
 }
 
 fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut MapState) {
-    ui.heading("Map");
-    ui.add_space(4.0);
+    theme::title(ui, "Map", "Where you are when the game continues.");
     let mut touched = false;
 
     if !state.initialized {
@@ -45,8 +57,7 @@ fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut MapState) {
         state.initialized = true;
     }
 
-    ui.group(|ui| {
-        ui.strong("Current position");
+    theme::card(ui, "Current position", |ui| {
         ui.horizontal(|ui| {
             ui.label(format!(
                 "Now: {} at ({}, {})",
@@ -56,14 +67,9 @@ fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut MapState) {
             ));
         });
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Warp to:");
-            let options: Vec<(u16, String)> = MAP_NAMES
-                .iter()
-                .enumerate()
-                .filter(|(_, name)| !name.is_empty())
-                .map(|(id, name)| (id as u16, format!("0x{id:02X} {name}")))
-                .collect();
+            let options = map_options();
             if let Some(id) =
                 widgets::search_combo(ui, "warp_map", &map_label(state.map_id), &options)
             {
@@ -85,22 +91,15 @@ fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut MapState) {
             }
         });
         ui.weak(
-            "warp_to keeps map/coords/block-coords coherent, but does NOT update the tileset \
-             or view pointer — rendering may glitch until the next in-game warp.",
+            "The tileset and view pointer stay as they are, so the picture may be garbled \
+             until you walk through a door.",
         );
     });
 
-    ui.add_space(8.0);
-    ui.group(|ui| {
-        ui.strong("Advanced");
+    theme::card(ui, "Advanced", |ui| {
         ui.horizontal(|ui| {
             ui.label("Last outdoor map:");
-            let options: Vec<(u16, String)> = MAP_NAMES
-                .iter()
-                .enumerate()
-                .filter(|(_, name)| !name.is_empty())
-                .map(|(id, name)| (id as u16, format!("0x{id:02X} {name}")))
-                .collect();
+            let options = map_options();
             if let Some(id) =
                 widgets::search_combo(ui, "last_map", &map_label(doc.save.last_map()), &options)
             {
@@ -108,7 +107,7 @@ fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut MapState) {
                 touched = true;
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Tileset:");
             let mut tileset = doc.save.tileset();
             if widgets::byte_stepper(ui, &mut tileset, 0..=255) {
@@ -120,7 +119,7 @@ fn body(ui: &mut egui::Ui, doc: &mut Gen1Doc, state: &mut MapState) {
                 "⚠ A tileset that doesn't match the map can soft-lock or glitch the game.",
             );
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Tile-block view pointer (hex):");
             let response = ui.add(
                 egui::TextEdit::singleline(&mut state.pointer_text)

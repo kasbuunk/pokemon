@@ -12,6 +12,15 @@ use crate::history::spans::FieldSpan;
 use crate::screens::hex::Region;
 use crate::screens::Screen;
 
+/// A one-click edit a game offers, shown on the overview and in the
+/// Tools menu. All of them can be undone, so none asks for confirmation.
+pub struct QuickAction {
+    pub label: &'static str,
+    pub hint: &'static str,
+    /// Shown once it ran, e.g. "Healed the party".
+    pub done: &'static str,
+}
+
 /// What the app shell needs from a generation.
 pub trait GameEditor {
     fn save(&self) -> &dyn SaveGame;
@@ -20,6 +29,20 @@ pub trait GameEditor {
     /// Replace the save with other bytes of the same game (Revert,
     /// Restore), keeping the chosen variant and the UI state.
     fn replace_save(&mut self, bytes: Vec<u8>) -> Result<(), LoadError>;
+
+    /// The save with everything the editor knows about it (such as pinned
+    /// checksums), for undo.
+    fn checkpoint(&self) -> AnySave;
+
+    /// Go back to an earlier [`GameEditor::checkpoint`] of this editor.
+    fn rewind(&mut self, checkpoint: AnySave);
+
+    /// The one-click edits this game offers.
+    fn quick_actions(&self) -> &'static [QuickAction];
+
+    /// Run an entry of [`GameEditor::quick_actions`]. Counts as a screen
+    /// edit for [`GameEditor::take_touched`].
+    fn run_quick_action(&mut self, index: usize);
 
     /// Whether a screen edited the save since the last call.
     fn take_touched(&mut self) -> bool;

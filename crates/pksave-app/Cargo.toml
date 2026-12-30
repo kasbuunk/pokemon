@@ -6,7 +6,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-eframe = "0.38.1"
+# persistence: remembers the settings (theme, version history).
+eframe = { version = "0.38.1", features = ["persistence"] }
 # The UI's symbols (★ ⚠ 📂 …) come from the bundled emoji fonts, so they
 # look the same everywhere instead of depending on the system's fonts.
 egui = { version = "0.38.1", features = ["monochrome_emoji_fonts"] }

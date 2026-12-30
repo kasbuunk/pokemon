@@ -26,6 +26,7 @@ pub struct MonDragPayload(pub SlotId);
 pub struct SlotInfo {
     pub nickname: String,
     pub species: u8,
+    pub types: (u8, u8),
     pub level: u8,
     /// The level byte disagrees with experience (W-LEVEL-EXP-MISMATCH):
     /// the game will use `level_from_exp` instead.
@@ -59,10 +60,13 @@ fn draw_cell(
     ui: &mut egui::Ui,
     size: egui::Vec2,
     info: Option<&SlotInfo>,
-    slot_no: usize,
+    caption: &str,
     selected: bool,
 ) -> egui::Response {
-    let sense = if info.is_some() {
+    // On a touch screen a drag scrolls the page; the buttons and the
+    // long-press menu move Pokémon there.
+    let touch = ui.input(|i| i.has_touch_screen());
+    let sense = if info.is_some() && !touch {
         egui::Sense::click_and_drag()
     } else {
         egui::Sense::click()
@@ -77,25 +81,36 @@ fn draw_cell(
     let (fill, stroke) = if info.is_some() || selected || response.hovered() {
         (visuals.bg_fill, visuals.bg_stroke)
     } else {
-        // Empty cell: a faint outline and slot number only.
+        // Empty cell: a faint outline and its caption only.
         (
             egui::Color32::TRANSPARENT,
             egui::Stroke::new(1.0, ui.visuals().weak_text_color().linear_multiply(0.35)),
         )
     };
-    painter.rect(rect, 3.0, fill, stroke, egui::StrokeKind::Inside);
+    painter.rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
     if selected {
         painter.rect_stroke(
             rect,
-            3.0,
+            6.0,
             egui::Stroke::new(1.5, ui.visuals().selection.stroke.color),
             egui::StrokeKind::Inside,
         );
     }
 
-    let inner = rect.shrink(4.0);
+    let mut inner = rect.shrink(4.0);
     match info {
         Some(info) => {
+            // A stripe in the color(s) of its type.
+            let stripe = egui::Rect::from_min_size(
+                rect.min + egui::vec2(3.0, 4.0),
+                egui::vec2(3.0, rect.height() - 8.0),
+            );
+            let (top, bottom) = stripe.split_top_bottom_at_fraction(0.5);
+            for (half, type_id) in [(top, info.types.0), (bottom, info.types.1)] {
+                let color = crate::theme::type_color(widgets::type_label(type_id));
+                painter.rect_filled(half, 0.0, color);
+            }
+            inner.min.x += 6.0;
             let text_color = if selected {
                 visuals.text_color()
             } else {
@@ -113,13 +128,21 @@ fn draw_cell(
                 Some(real) => format!("Lv.{}➡{} ⚠", info.level, real),
                 None => format!("Lv.{}", info.level),
             };
+            // A filled daycare says so; elsewhere the place is obvious.
+            let second_line_name = if caption == "Daycare" {
+                "Daycare".to_owned()
+            } else {
+                short_species(info.species)
+            };
             let line2 = truncated(
                 ui,
-                &format!("{level} {}", short_species(info.species)),
+                &format!("{level} {}", second_line_name),
                 inner.width(),
                 egui::TextStyle::Small,
             );
-            let color = if info.level_from_exp.is_some() {
+            let color = if selected {
+                text_color
+            } else if info.level_from_exp.is_some() {
                 ui.visuals().warn_fg_color
             } else {
                 ui.visuals().weak_text_color()
@@ -136,7 +159,7 @@ fn draw_cell(
             painter.text(
                 inner.left_top(),
                 egui::Align2::LEFT_TOP,
-                format!("{slot_no}"),
+                truncated(ui, caption, inner.width(), egui::TextStyle::Small),
                 egui::TextStyle::Small.resolve(ui.style()),
                 ui.visuals().weak_text_color().linear_multiply(0.6),
             );
@@ -199,17 +222,17 @@ pub fn slot_cell(
         },
     ));
 
-    let slot_no = match slot {
-        SlotId::Party(i) => i + 1,
-        SlotId::Box { index, .. } => index + 1,
-        SlotId::Daycare => 1,
+    let caption = match slot {
+        SlotId::Party(i) => (i + 1).to_string(),
+        SlotId::Box { index, .. } => (index + 1).to_string(),
+        SlotId::Daycare => "Daycare".to_owned(),
     };
 
     let response = draw_cell(
         ui,
         size,
         info.as_ref(),
-        slot_no,
+        &caption,
         info.is_some() && *selected == Some(slot),
     );
 

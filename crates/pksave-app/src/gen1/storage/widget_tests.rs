@@ -158,7 +158,10 @@ fn left_click_selects_a_mon_for_editing() {
     harness.state_mut().1.selected = None;
     harness.run();
 
-    let pos = harness.get_by_label_contains("BULBASAUR").rect().center();
+    let pos = harness
+        .get_by_label("BULBASAUR, party slot 1")
+        .rect()
+        .center();
     click_across_frames(&mut harness, pos, egui::PointerButton::Primary);
 
     assert_eq!(
@@ -176,7 +179,10 @@ fn right_click_opens_the_context_menu_and_selects() {
     harness.state_mut().1.selected = None;
     harness.run();
 
-    let pos = harness.get_by_label_contains("BULBASAUR").rect().center();
+    let pos = harness
+        .get_by_label("BULBASAUR, party slot 1")
+        .rect()
+        .center();
     click_across_frames(&mut harness, pos, egui::PointerButton::Secondary);
 
     assert!(
@@ -213,6 +219,21 @@ fn party_strip_and_grid_fit_inside_the_center_column() {
 }
 
 #[test]
+fn a_phone_shows_the_whole_storage_and_the_detail_under_it() {
+    let size = egui::vec2(390.0, 780.0);
+    let mut harness = storage_harness(size);
+    for label in ["Empty box 1 slot 4", "Empty daycare", "✚ this box"] {
+        let rect = harness.get_by_label(label).rect();
+        assert!(rect.right() <= size.x + 0.5, "{label} sticks out: {rect:?}");
+    }
+    harness.get_by_label("✚ party").click();
+    harness.run();
+    let grid = harness.get_by_label("Empty box 1 slot 20").rect();
+    let detail = harness.get_by_label("Moves").rect();
+    assert!(detail.top() > grid.bottom(), "the detail follows the grid");
+}
+
+#[test]
 fn drag_and_drop_still_deposits_a_mon() {
     // The cells now sense click+drag themselves (no separate drag-only
     // handle); a real multi-frame drag must still move the mon. The
@@ -222,7 +243,10 @@ fn drag_and_drop_still_deposits_a_mon() {
     harness.get_by_label("✚ party").click();
     harness.run();
 
-    let from = harness.get_by_label_contains("BULBASAUR").rect().center();
+    let from = harness
+        .get_by_label("BULBASAUR, party slot 1")
+        .rect()
+        .center();
     let to = harness.get_by_label("Empty box 1 slot 4").rect().center();
 
     harness.event(egui::Event::PointerMoved(from));

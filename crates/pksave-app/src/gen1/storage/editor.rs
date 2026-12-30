@@ -3,14 +3,16 @@
 //! Edits are queued as [`MonEdit`] values against a borrowed-nothing
 //! [`MonSnapshot`] and applied by [`apply_mon_edits`].
 
-use pksave::gen1::data::{BASE_STATS, INDEX_TO_DEX, MOVES, TYPE_NAMES};
+use pksave::gen1::data::{BASE_STATS, INDEX_TO_DEX, TYPE_NAMES};
 use pksave::gen1::pokemon::{
     MonMut, MonView, STATUS_BURNED, STATUS_FROZEN, STATUS_PARALYZED, STATUS_POISONED,
     STATUS_SLEEP_MASK,
 };
 use pksave::gen1::stats::{self, Dvs};
 
+use crate::gen1::quick::{base_pp, full_pp};
 use crate::gen1::widgets;
+use crate::theme;
 
 /// The fields shared by party and box records, copied out of a view so
 /// the editor borrows nothing.
@@ -177,96 +179,62 @@ pub fn common_editor(
     snap: &MonSnapshot,
     edits: &mut Vec<MonEdit>,
 ) {
-    ui.horizontal(|ui| {
-        ui.label("Types:");
-        if let Some(t1) = type_combo(ui, (id_salt, "type1"), snap.types.0) {
-            edits.push(MonEdit::Types(t1, snap.types.1));
-        }
-        if let Some(t2) = type_combo(ui, (id_salt, "type2"), snap.types.1) {
-            edits.push(MonEdit::Types(snap.types.0, t2));
-        }
-        ui.label("Catch rate:");
-        let mut catch_rate = snap.catch_rate;
-        if widgets::byte_stepper(ui, &mut catch_rate, 0..=255) {
-            edits.push(MonEdit::CatchRate(catch_rate));
-        }
-        ui.weak("(picking a species resets these)");
-        ui.separator();
-        ui.label("OT ID:");
-        let mut ot_id = snap.ot_id;
-        if widgets::word_stepper(ui, &mut ot_id, 0..=u16::MAX) {
-            edits.push(MonEdit::OtId(ot_id));
-        }
-    });
-
-    ui.horizontal(|ui| {
-        ui.label("Status:");
-        let kind = StatusKind::of(snap.status);
-        let mut new_kind = kind;
-        egui::ComboBox::from_id_salt(ui.scope_id().with((id_salt, "status")))
-            .selected_text(kind.label())
-            .show_ui(ui, |ui| {
-                for k in StatusKind::ALL {
-                    ui.selectable_value(&mut new_kind, k, k.label());
-                }
-            });
-        if new_kind != kind {
-            edits.push(MonEdit::Status(new_kind.byte(1)));
-        } else if kind == StatusKind::Sleep {
-            let mut turns = snap.status & STATUS_SLEEP_MASK;
-            ui.label("turns:");
-            if widgets::byte_stepper(ui, &mut turns, 1..=7) {
-                edits.push(MonEdit::Status(StatusKind::Sleep.byte(turns)));
+    theme::card(ui, "Condition", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Types:")
+                .on_hover_text("Picking a species resets the types and catch rate");
+            if let Some(t1) = type_combo(ui, (id_salt, "type1"), snap.types.0) {
+                edits.push(MonEdit::Types(t1, snap.types.1));
             }
-        }
-        ui.separator();
-        ui.label("Current HP:");
-        let mut hp = snap.current_hp;
-        if widgets::word_stepper(ui, &mut hp, 0..=999) {
-            edits.push(MonEdit::CurrentHp(hp));
-        }
-    });
-
-    ui.add_space(4.0);
-    ui.strong("Moves");
-    let move_options = widgets::move_options();
-    for slot in 0..4 {
-        ui.horizontal(|ui| {
-            ui.monospace(format!("{}.", slot + 1));
-            let current = snap.moves[slot];
-            if let Some(new_move) = widgets::search_combo(
-                ui,
-                (id_salt, "move", slot),
-                &widgets::move_label(current),
-                &move_options,
-            ) {
-                let new_move = new_move as u8;
-                let mut moves = snap.moves;
-                let mut pp = snap.pp;
-                moves[slot] = new_move;
-                // A new move gets its full PP, preserving applied PP Ups.
-                let max_pp = MOVES.get(usize::from(new_move)).map(|m| m.pp).unwrap_or(0);
-                pp[slot] = stats::compose_pp(max_pp, stats::pp_ups(snap.pp[slot]));
-                edits.push(MonEdit::Moves(moves));
-                edits.push(MonEdit::Pp(pp));
+            if let Some(t2) = type_combo(ui, (id_salt, "type2"), snap.types.1) {
+                edits.push(MonEdit::Types(snap.types.0, t2));
             }
-            let mut current_pp = stats::current_pp(snap.pp[slot]);
-            let mut ups = stats::pp_ups(snap.pp[slot]);
-            ui.label("PP");
-            let pp_changed = widgets::byte_stepper(ui, &mut current_pp, 0..=63);
-            ui.label("PP Up");
-            let ups_changed = widgets::byte_stepper(ui, &mut ups, 0..=3);
-            if pp_changed || ups_changed {
-                let mut pp = snap.pp;
-                pp[slot] = stats::compose_pp(current_pp, ups);
-                edits.push(MonEdit::Pp(pp));
+            ui.label("Catch rate:");
+            let mut catch_rate = snap.catch_rate;
+            if widgets::byte_stepper(ui, &mut catch_rate, 0..=255) {
+                edits.push(MonEdit::CatchRate(catch_rate));
             }
         });
-    }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("OT ID:");
+            let mut ot_id = snap.ot_id;
+            if widgets::word_stepper(ui, &mut ot_id, 0..=u16::MAX) {
+                edits.push(MonEdit::OtId(ot_id));
+            }
+        });
 
-    ui.add_space(4.0);
-    ui.strong("DVs");
-    {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Status:");
+            let kind = StatusKind::of(snap.status);
+            let mut new_kind = kind;
+            egui::ComboBox::from_id_salt(ui.scope_id().with((id_salt, "status")))
+                .selected_text(kind.label())
+                .show_ui(ui, |ui| {
+                    for k in StatusKind::ALL {
+                        ui.selectable_value(&mut new_kind, k, k.label());
+                    }
+                });
+            if new_kind != kind {
+                edits.push(MonEdit::Status(new_kind.byte(1)));
+            } else if kind == StatusKind::Sleep {
+                let mut turns = snap.status & STATUS_SLEEP_MASK;
+                ui.label("turns:");
+                if widgets::byte_stepper(ui, &mut turns, 1..=7) {
+                    edits.push(MonEdit::Status(StatusKind::Sleep.byte(turns)));
+                }
+            }
+            ui.separator();
+            ui.label("Current HP:");
+            let mut hp = snap.current_hp;
+            if widgets::word_stepper(ui, &mut hp, 0..=999) {
+                edits.push(MonEdit::CurrentHp(hp));
+            }
+        });
+    });
+
+    theme::card(ui, "Moves", |ui| moves_editor(ui, id_salt, snap, edits));
+
+    theme::card(ui, "DVs", |ui| {
         let mut dvs = snap.dvs;
         let mut changed = false;
         egui::Grid::new(ui.scope_id().with((id_salt, "dvs")))
@@ -283,28 +251,96 @@ pub fn common_editor(
                     ui.end_row();
                 }
             });
-        ui.weak(format!("Derived HP DV: {}", dvs.hp_dv()));
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(format!("HP DV (follows from these): {}", dvs.hp_dv()));
+            if ui.button("All 15").clicked() {
+                dvs = Dvs {
+                    attack: 15,
+                    defense: 15,
+                    speed: 15,
+                    special: 15,
+                };
+                changed = true;
+            }
+        });
         if changed {
             edits.push(MonEdit::Dvs(dvs));
         }
-    }
-
-    ui.add_space(4.0);
-    ui.strong("Stat experience");
-    ui.horizontal(|ui| {
-        let mut stat_exps = snap.stat_exps;
-        let mut changed = false;
-        for (label, se) in ["HP", "Atk", "Def", "Spd", "Spc"]
-            .into_iter()
-            .zip(stat_exps.iter_mut())
-        {
-            ui.label(label);
-            changed |= widgets::word_stepper(ui, se, 0..=u16::MAX);
-        }
-        if changed {
-            edits.push(MonEdit::StatExps(stat_exps));
-        }
     });
+
+    theme::card(ui, "Stat experience", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let mut stat_exps = snap.stat_exps;
+            let mut changed = false;
+            for (label, se) in ["HP", "Atk", "Def", "Spd", "Spc"]
+                .into_iter()
+                .zip(stat_exps.iter_mut())
+            {
+                ui.label(label);
+                changed |= widgets::word_stepper(ui, se, 0..=u16::MAX);
+            }
+            if ui.button("Max").clicked() {
+                stat_exps = [u16::MAX; 5];
+                changed = true;
+            }
+            if changed {
+                edits.push(MonEdit::StatExps(stat_exps));
+            }
+        });
+    });
+}
+
+fn moves_editor(ui: &mut egui::Ui, id_salt: &str, snap: &MonSnapshot, edits: &mut Vec<MonEdit>) {
+    let move_options = widgets::move_options();
+    for slot in 0..4 {
+        ui.horizontal_wrapped(|ui| {
+            ui.monospace(format!("{}.", slot + 1));
+            if let Some(new_move) = widgets::search_combo(
+                ui,
+                (id_salt, "move", slot),
+                &widgets::move_label(snap.moves[slot]),
+                &move_options,
+            ) {
+                let mut moves = snap.moves;
+                moves[slot] = new_move as u8;
+                // A new move gets its full PP, preserving applied PP Ups.
+                let mut pp = snap.pp;
+                pp[slot] = full_pp(moves, pp)[slot];
+                edits.push(MonEdit::Moves(moves));
+                edits.push(MonEdit::Pp(pp));
+            }
+            let base = base_pp(snap.moves[slot]);
+            let mut current_pp = stats::current_pp(snap.pp[slot]);
+            let ups = stats::pp_ups(snap.pp[slot]);
+            let mut new_ups = ups;
+            ui.label("PP");
+            let pp_changed = widgets::byte_stepper(ui, &mut current_pp, 0..=63);
+            ui.weak(format!("/ {}", stats::max_pp(base, ups)));
+            ui.label("PP Up");
+            if widgets::byte_stepper(ui, &mut new_ups, 0..=3) {
+                current_pp = pp_after_ups(base, current_pp, ups, new_ups);
+            }
+            if pp_changed || new_ups != ups {
+                let mut pp = snap.pp;
+                pp[slot] = stats::compose_pp(current_pp, new_ups);
+                edits.push(MonEdit::Pp(pp));
+            }
+        });
+    }
+    if ui.button("Restore PP").clicked() {
+        edits.push(MonEdit::Pp(full_pp(snap.moves, snap.pp)));
+    }
+}
+
+/// Current PP when the PP Ups change: like using the item, the PP rises
+/// with the maximum; taking PP Ups away lowers it the same way.
+fn pp_after_ups(base: u8, current: u8, ups: u8, new_ups: u8) -> u8 {
+    let (old_max, new_max) = (stats::max_pp(base, ups), stats::max_pp(base, new_ups));
+    if new_max >= old_max {
+        (current + (new_max - old_max)).min(current.max(new_max))
+    } else {
+        current.saturating_sub(old_max - new_max)
+    }
 }
 
 /// What the Gen 1 formula yields for this record at `level`.
@@ -320,4 +356,23 @@ pub fn expected_stats(snap: &MonSnapshot, level: u8) -> [u16; 5] {
         stats::calc_stat(base.speed, dvs.speed, se[3], level, false),
         stats::calc_stat(base.special, dvs.special, se[4], level, false),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pp_follows_pp_ups() {
+        // Hyper Beam: 5 PP, one more per PP Up.
+        assert_eq!(pp_after_ups(5, 5, 0, 3), 8);
+        assert_eq!(pp_after_ups(5, 8, 3, 0), 5);
+        // Spent PP stays spent.
+        assert_eq!(pp_after_ups(35, 10, 0, 1), 17);
+        assert_eq!(pp_after_ups(35, 3, 1, 0), 0);
+        // PP that was already over the maximum doesn't grow further.
+        assert_eq!(pp_after_ups(5, 63, 0, 3), 63);
+        // No move, no PP.
+        assert_eq!(pp_after_ups(0, 0, 0, 3), 0);
+    }
 }
