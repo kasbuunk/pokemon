@@ -5,7 +5,7 @@ use pksave::gen1::checksum::Region;
 use pksave::gen1::data::DEX_TO_INDEX;
 use pksave::gen1::offsets;
 use pksave::gen1::save::SaveFile;
-use pksave::{AnySave, Game, LoadError, SaveGame};
+use pksave::{recognize_unsupported, AnySave, Game, LoadError, SaveGame};
 
 fn codes(diags: &[pksave::Diagnostic]) -> Vec<&'static str> {
     diags.iter().map(|d| d.code).collect()
@@ -69,4 +69,44 @@ fn summary_reads_the_headline_fields() {
     assert_eq!(summary.badges, 2);
     assert_eq!((summary.hours, summary.minutes), (0, 0));
     assert_eq!(summary.party_levels, [42]);
+}
+
+/// A file with the markers and checksum a Gen 2 game writes.
+fn gen2_like(data_end: usize, checksum: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; 0x8000];
+    bytes[0x2008] = 99;
+    for (i, b) in bytes[0x2009..data_end].iter_mut().enumerate() {
+        *b = (i * 31 % 251) as u8;
+    }
+    let sum = bytes[0x2009..data_end]
+        .iter()
+        .fold(0u16, |sum, &b| sum.wrapping_add(u16::from(b)));
+    bytes[checksum..checksum + 2].copy_from_slice(&sum.to_le_bytes());
+    bytes[checksum + 2] = 127;
+    bytes
+}
+
+#[test]
+fn gen2_saves_are_recognized() {
+    let gold = gen2_like(0x2D69, 0x2D69);
+    assert_eq!(recognize_unsupported(&gold), Some("Pokémon Gold/Silver"));
+    let crystal = gen2_like(0x2B83, 0x2D0D);
+    assert_eq!(recognize_unsupported(&crystal), Some("Pokémon Crystal"));
+
+    // One wrong byte and the file no longer proves what it is.
+    let mut corrupt = gold;
+    corrupt[0x2100] ^= 1;
+    assert_eq!(recognize_unsupported(&corrupt), None);
+}
+
+#[test]
+fn supported_blank_and_short_files_are_not_mistaken_for_gen2() {
+    for game in Game::ALL {
+        let bytes = AnySave::new_empty(game).as_save_game().to_bytes();
+        assert_eq!(recognize_unsupported(&bytes), None, "{}", game.label());
+    }
+    for fill in [0x00, 0xFF] {
+        assert_eq!(recognize_unsupported(&vec![fill; 0x8000]), None);
+    }
+    assert_eq!(recognize_unsupported(&[99; 0x2100]), None);
 }
